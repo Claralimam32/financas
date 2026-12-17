@@ -206,39 +206,65 @@ textarea{width:100%;padding:11px;border:1px solid var(--ln);border-radius:12px;b
   <div class="card"><h2>☁️ Backup automático no Google Drive</h2><p class="mt" style="margin-top:0">Igual ao WhatsApp: o app guarda uma cópia dos seus dados no <b>seu</b> Google Drive sozinho (ao abrir e ao sair do app, quando algo mudou). Fica sempre no mesmo arquivo, “financas-backup.json”, dentro da pasta “Minha Vida Financeira - backups” (o Drive guarda as versões anteriores).</p>
     <div id="dvM" style="margin-bottom:8px"></div>
     <label>Endereço do seu backup (termina em /exec)<input id="dvI" type="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></label>
+    <label style="margin-top:8px">Senha do backup<input id="dvP" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Toque em Criar senha"></label>
+    <div class="qa" style="margin-top:6px"><button class="s" id="dvG">Criar senha</button><button class="s" id="dvV">Mostrar senha</button></div>
     <div class="qa" style="margin-top:8px"><button id="dvS">Salvar e testar</button><button class="s" id="dvB">Fazer backup agora</button></div>
     <div class="qa" style="margin-top:6px"><button class="s" id="dvR">Restaurar do Drive</button><button class="s" id="dvX" style="color:var(--rd)">Desligar</button></div>
     <div id="dvO" style="margin-top:8px" aria-live="polite"></div>
     <details style="margin-top:10px"><summary style="font-size:13px">Como configurar (uma vez só, ~5 min)</summary><ol class="mt" style="padding-left:18px;line-height:1.5">
-      <li>Toque em <b>Copiar código</b> abaixo.</li>
+      <li>Toque em <b>Criar senha</b> acima e depois em <b>Copiar código</b> abaixo. O código já vai com a sua senha dentro.</li>
       <li>Abra <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener" style="color:var(--pu);font-weight:700">script.google.com</a> (no celular, ative “Site para computador” no menu ⋮ do Chrome) e entre com sua conta Google.</li>
       <li>Apague o que estiver escrito, cole o código e toque em 💾 Salvar.</li>
       <li>Toque em <b>Implantar › Nova implantação</b> › engrenagem › <b>App da Web</b>. Em “Executar como”: <b>Eu</b>. Em “Quem pode acessar”: <b>Qualquer pessoa</b>. Toque em <b>Implantar</b>.</li>
       <li>O Google pede permissão: <b>Autorizar acesso</b> › sua conta › “Avançado” › “Acessar (não seguro)” › <b>Permitir</b>. É seguro: o código é seu e só mexe nessa pasta.</li>
       <li>Copie o <b>URL do app da Web</b> (termina em /exec), cole no campo acima e toque em <b>Salvar e testar</b>.</li></ol>
-      <p class="mt">🔒 Não compartilhe esse endereço: quem tiver ele consegue ler seus backups.</p>
+      <p class="mt">🔒 Não compartilhe o endereço, a senha nem o código do script. Com a senha, quem tiver só o endereço não consegue ler nem trocar seus backups.</p>
+      <p class="mt">Já tinha o backup ligado? Abra o seu projeto no script.google.com, troque todo o código pelo novo, toque em 💾 Salvar e depois em <b>Implantar › Gerenciar implantações</b> › lápis › Versão: <b>Nova versão</b> › <b>Implantar</b>. O endereço continua o mesmo.</p>
       <textarea id="dvC" rows="5" readonly>// Backup do app Minha Vida Financeira no seu Google Drive
 // Guarda sempre o MESMO arquivo dentro da pasta (o Drive mantém as versões anteriores).
+// Só quem mandar a SENHA abaixo consegue ler ou gravar o backup. Não mostre este código a ninguém.
+const SENHA = "COLE_SUA_SENHA_AQUI";
 const PASTA = "Minha Vida Financeira - backups", ARQ = "financas-backup.json";
 function pasta() { const it = DriveApp.getFoldersByName(PASTA); return it.hasNext() ? it.next() : DriveApp.createFolder(PASTA); }
 function resp(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 function arquivo(f) { const it = f.getFilesByName(ARQ); return it.hasNext() ? it.next() : null; }
-function limparAntigos(f) {
-  [f, DriveApp.getRootFolder()].forEach(p => { const it = p.getFiles(); while (it.hasNext()) { const x = it.next(); if (/^financas-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}\.json$/.test(x.getName())) x.setTrashed(true); } });
+function texto(x) { return x.getBlob().getDataAsString(); }
+function vazio(t) {
+  try { const r = JSON.parse(t), n = a =&gt; Array.isArray(a) &amp;&amp; a.length &gt; 0; return !n(r.exp) &amp;&amp; !n(r.debts) &amp;&amp; !n(r.fix) &amp;&amp; !n(r.goals) &amp;&amp; !n(r.rem) &amp;&amp; !(+r.inc); }
+  catch (e) { return true; }
+}
+// Backups antigos com data no nome (financas-2026-12-17_00-01.json), do mais novo para o mais velho.
+function antigos(f) {
+  const l = [], it = f.getFiles();
+  while (it.hasNext()) { const x = it.next(); if (/^financas-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}\.json$/.test(x.getName())) l.push(x); }
+  return l.sort((a, b) =&gt; a.getName() &lt; b.getName() ? 1 : -1);
+}
+function senhaCerta(s) {
+  if (typeof s !== "string" || s.length !== SENHA.length) return false;
+  let d = 0; for (let i = 0; i &lt; s.length; i++) d |= s.charCodeAt(i) ^ SENHA.charCodeAt(i);
+  return d === 0;
 }
 function doGet() { return resp({ ok: true, app: "mvf" }); }
 function doPost(e) {
-  const b = JSON.parse(e.postData.contents), f = pasta();
+  let b; try { b = JSON.parse(e.postData.contents); } catch (x) { return resp({ ok: false, erro: "pedido" }); }
+  if (SENHA === "COLE_SUA_SENHA_AQUI" || SENHA.length &lt; 12) return resp({ ok: false, erro: "sem_senha" });
+  if (!senhaCerta(b.s)) return resp({ ok: false, erro: "senha" });
+  const f = pasta();
   if (b.a === "teste") return resp({ ok: true, pasta: PASTA });
   if (b.a === "salvar") {
+    if (typeof b.d !== "string" || b.d.charAt(0) !== "{") return resp({ ok: false, erro: "dados" });
     const x = arquivo(f);
+    // Não troca um backup com dados por um backup vazio.
+    if (vazio(b.d) &amp;&amp; x &amp;&amp; !vazio(texto(x))) return resp({ ok: false, erro: "vazio" });
     if (x) x.setContent(b.d); else f.createFile(ARQ, b.d, "application/json");
-    limparAntigos(f);
     return resp({ ok: true, nome: ARQ });
   }
   if (b.a === "ultimo") {
-    const x = arquivo(f); if (!x) return resp({ ok: false, erro: "Nenhum backup no Drive ainda" });
-    return resp({ ok: true, nome: ARQ, d: x.getBlob().getDataAsString() });
+    const x = arquivo(f);
+    if (x &amp;&amp; !vazio(texto(x))) return resp({ ok: true, nome: ARQ, d: texto(x) });
+    const v = antigos(f).find(y =&gt; !vazio(texto(y)));
+    if (v) return resp({ ok: true, nome: v.getName(), d: texto(v) });
+    return resp({ ok: false, erro: "Nenhum backup com dados no Drive ainda" });
   }
   return resp({ ok: false, erro: "acao" });
 }</textarea><button class="s" id="dvCp" style="margin-top:6px;width:100%">Copiar código</button></details></div>
@@ -662,26 +688,36 @@ $("gkX").onclick=()=>{if(!sure($("gkX"),"Confirmar?"))return;try{localStorage.re
 gkSt();
 
 // ---------- Backup automático no Google Drive ----------
-const DU="drive.url",DL="drive.last",DA="drive.at",dSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
+const DU="drive.url",DL="drive.last",DA="drive.at",DS="drive.senha",dSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
 let dvBusy=false;
+const dvErros={senha:"A senha do backup está errada ou faltando. Confira a senha aqui e no código do script.",sem_senha:"O script do Drive ainda não tem senha. Toque em Copiar código (já vai com a sua senha), cole no script.google.com e implante uma nova versão.",vazio:"O app está sem dados, então não gravei por cima do backup bom que está no Drive.",dados:"O backup não chegou inteiro. Tente de novo."};
+const dvVazio=r=>{r=r||{};const n=a=>Array.isArray(a)&&a.length>0;return!n(r.exp)&&!n(r.debts)&&!n(r.fix)&&!n(r.goals)&&!n(r.rem)&&!(+r.inc)};
 async function dvCall(a,extra){const u=gGet(DU);if(!u){const e=new Error("Configure o endereço primeiro");e.code="cfg";throw e}
  if(!navigator.onLine){const e=new Error("Sem internet agora");e.code="offline";throw e}
  const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),60000);
- try{const r=await fetch(u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(Object.assign({a},extra||{})),signal:ac.signal,redirect:"follow"});
+ try{const r=await fetch(u,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(Object.assign({a,s:gGet(DS)},extra||{})),signal:ac.signal,redirect:"follow"});
   const t=await r.text();let j;try{j=JSON.parse(t)}catch(x){throw new Error(/<html/i.test(t)?"O Google devolveu uma página em vez do backup. Confira se “Quem pode acessar” está como Qualquer pessoa e se o endereço termina em /exec":"Resposta estranha: "+t.slice(0,120))}
-  if(!j.ok)throw new Error(j.erro||"Erro no script");return j}
+  if(!j.ok)throw new Error(dvErros[j.erro]||j.erro||"Erro no script");return j}
  catch(x){if(ac.signal.aborted)throw new Error("O Google demorou demais (60 s)");if(x.message==="Failed to fetch")throw new Error("Não consegui falar com o Google. Confira o endereço e a internet");throw x}
  finally{clearTimeout(tm)}}
-function dvSt(){const u=gGet(DU),l=+gGet(DL)||0;$("dvI").value="";$("dvI").placeholder=u?"Para trocar, cole um endereço novo":"https://script.google.com/macros/s/…/exec";
+function dvSt(){const u=gGet(DU),l=+gGet(DL)||0;$("dvI").value="";$("dvP").value="";$("dvP").type="password";$("dvP").placeholder=gGet(DS)?"Senha guardada neste aparelho ✓":"Toque em Criar senha";$("dvI").placeholder=u?"Para trocar, cole um endereço novo":"https://script.google.com/macros/s/…/exec";
  ["dvB","dvR","dvX"].forEach(i=>$(i).hidden=!u);
  $("dvM").innerHTML=!u?'<div class="mt">Desligado. Veja “Como configurar” abaixo.</div>':'<div class="ok">☁️ Ligado'+(l?' · último backup: <b>'+esc(new Date(l).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}))+'</b>'+((+gGet(DA)||0)!==(S.at||0)?' (há mudanças ainda não salvas)':''):' · ainda sem backup')+'</div>'}
 async function dvBackup(manual){if(dvBusy||!gGet(DU))return;const at=S.at||0;
+ if(dvVazio(S)){if(manual)$("dvO").innerHTML='<div class="bad">'+dvErros.vazio+'</div>';return}
  if(!manual&&(+gGet(DA)||0)===at)return; // nada mudou
  dvBusy=true;try{await dvCall("salvar",{d:JSON.stringify(S)});dSet(DL,String(Date.now()));dSet(DA,String(at));if(manual)$("dvO").innerHTML='<div class="ok">✅ Backup salvo no seu Drive.</div>'}
  catch(e){if(manual)$("dvO").innerHTML='<div class="bad">Não consegui fazer o backup.<div class="mt" style="font-size:12px;margin-top:6px;word-break:break-word">Detalhe: '+esc(e.message)+'</div></div>'}
  finally{dvBusy=false;dvSt()}}
-$("dvCp").onclick=async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText($("dvC").value);b.textContent="Copiado ✓"}catch(x){$("dvC").select();b.textContent="Selecionei: copie manualmente"}setTimeout(()=>b.textContent="Copiar código",3000)};
-$("dvS").onclick=async()=>{const v=$("dvI").value.trim(),o=$("dvO");
+$("dvCp").onclick=async e=>{const b=e.currentTarget,p=gGet(DS);if(!p){$("dvO").innerHTML='<div class="bad">Toque em Criar senha primeiro. O código vai com a sua senha dentro.</div>';return}
+ const c=$("dvC").value.replace('"COLE_SUA_SENHA_AQUI"',JSON.stringify(p));
+ try{await navigator.clipboard.writeText(c);b.textContent="Copiado ✓ (com a sua senha)"}catch(x){$("dvC").value=c;$("dvC").select();b.textContent="Selecionei: copie manualmente"}setTimeout(()=>b.textContent="Copiar código",3000)};
+$("dvG").onclick=e=>{if(gGet(DS)&&!sure(e.currentTarget,"Toque de novo: troca a senha"))return;
+ const A="ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789",v=new Uint32Array(24);crypto.getRandomValues(v);let p="";v.forEach(n=>p+=A[n%A.length]);
+ dSet(DS,p);dvSt();$("dvO").innerHTML='<div class="ok">Senha criada e guardada só neste aparelho. Agora toque em Copiar código (em Como configurar): o código já vai com a senha dentro. Cole no script.google.com e implante uma nova versão.</div>'};
+$("dvV").onclick=()=>{const p=gGet(DS);$("dvO").innerHTML=p?'<div class="mt">Sua senha do backup: <b style="user-select:all;word-break:break-all">'+esc(p)+'</b></div>':'<div class="bad">Ainda não tem senha. Toque em Criar senha.</div>'};
+$("dvS").onclick=async()=>{const v=$("dvI").value.trim(),o=$("dvO"),ps=$("dvP").value.trim();
+ if(ps){if(ps.length<12){o.innerHTML='<div class="bad">A senha precisa ter pelo menos 12 letras e números. Toque em Criar senha para fazer uma.</div>';return}dSet(DS,ps)}
  if(v){if(!/^https:\/\/script\.google(usercontent)?\.com\/.+\/exec$/.test(v)){o.innerHTML='<div class="bad">Esse endereço não parece certo. Ele começa com https://script.google.com/macros/s/ e termina em /exec.</div>';return}dSet(DU,v)}
  if(!gGet(DU)){o.innerHTML='<div class="bad">Cole o endereço no campo acima primeiro.</div>';return}
  dvSt();o.innerHTML='<div class="mt">Testando…</div>';
@@ -693,11 +729,19 @@ $("dvR").onclick=async e=>{const o=$("dvO");if(!sure(e.currentTarget,"Toque de n
   S=Object.assign({debts:[],exp:[],fix:[],inc:0,goals:[],rem:[],name:"",strat:"bo"},r);S.rem=S.rem||[];$("inc").value=S.inc||"";$("nm").value=S.name||"";save();dSet(DA,String(S.at));render();
   o.innerHTML='<div class="ok">✅ Restaurado do Drive: '+S.exp.length+' gastos, '+S.debts.length+' dívidas, '+S.fix.length+' contas fixas e '+S.goals.length+' metas.</div>'}
  catch(x){o.innerHTML='<div class="bad">Não consegui restaurar.<div class="mt" style="font-size:12px;margin-top:6px;word-break:break-word">Detalhe: '+esc(x.message)+'</div></div>'}};
-$("dvX").onclick=e=>{if(!sure(e.currentTarget,"Confirmar?"))return;[DU,DL,DA].forEach(k=>dSet(k,null));dvSt();$("dvO").innerHTML='<div class="mt">Backup automático desligado. Os arquivos que já estão no Drive continuam lá.</div>'};
+$("dvX").onclick=e=>{if(!sure(e.currentTarget,"Confirmar?"))return;[DU,DL,DA,DS].forEach(k=>dSet(k,null));dvSt();$("dvO").innerHTML='<div class="mt">Backup automático desligado. Os arquivos que já estão no Drive continuam lá.</div>'};
 document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="hidden")dvBackup(false)});
 window.addEventListener("online",()=>dvBackup(false));
 setInterval(()=>dvBackup(false),15*60*1000);setTimeout(()=>dvBackup(false),4000);
 dvSt();
+// ---------- Virada do dia e do mês ----------
+// Se o app ficar aberto (ou em segundo plano) de um dia para o outro, refaz as contas com a data nova.
+let diaVisto=today();
+function viradaDia(){const h=today();if(h===diaVisto)return;const a=diaVisto;diaVisto=h;
+ ["ed","rdt"].forEach(i=>{const e=$(i);if(e&&e.value===a&&document.activeElement!==e)e.value=h});
+ try{render()}catch(e){}}
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible")viradaDia()});
+window.addEventListener("focus",viradaDia);setInterval(viradaDia,60*1000);
 // ---------- Modo offline ----------
 if("serviceWorker" in navigator){let tinha=!!navigator.serviceWorker.controller,rec=false;
  navigator.serviceWorker.addEventListener("controllerchange",()=>{if(tinha&&!rec){rec=true;location.reload()}});
