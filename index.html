@@ -223,6 +223,8 @@ textarea{width:100%;padding:11px;border:1px solid var(--ln);border-radius:12px;b
     <div id="gkO" style="margin-top:8px" aria-live="polite"></div></div>
   <div class="card"><h2>Seu nome</h2><label>Como quer ser chamado(a)?<input id="nm" placeholder="Seu nome"></label></div>
   <div class="card"><h2>Seus dados</h2><p class="mt">Seus dados ficam salvos neste celular. Ligue o backup automático no Google Drive (abaixo) ou exporte um backup de vez em quando e guarde em lugar seguro.</p>
+    <button id="pl" style="width:100%;margin-bottom:8px">📊 Baixar planilha</button><p class="mt" style="margin:-2px 0 8px">Gastos, entradas, contas fixas e cartões, cada um numa aba. Abre no Excel e no Google Planilhas. No app do celular, ela vai para o seu Google Drive.</p>
+    <div id="plO" style="margin-bottom:8px" aria-live="polite"></div>
     <div class="qa"><button class="s" id="bk">Exportar backup</button><button class="s" id="rs" style="color:var(--rd)">Apagar tudo</button></div>
     <div id="bkW" hidden style="margin-top:10px"><label>Seu backup (copie e guarde)<textarea id="bkT" rows="5" readonly></textarea></label><button id="bkC" style="margin-top:6px;width:100%">Copiar backup</button></div></div>
   <div class="card"><h2>☁️ Backup automático no Google Drive</h2><p class="mt" style="margin-top:0">Igual ao WhatsApp: o app guarda uma cópia dos seus dados no <b>seu</b> Google Drive sozinho (ao abrir e ao sair do app, quando algo mudou). Fica sempre no mesmo arquivo, “financas-backup.json”, dentro da pasta “Minha Vida Financeira - backups” (o Drive guarda as versões anteriores).</p>
@@ -246,6 +248,7 @@ textarea{width:100%;padding:11px;border:1px solid var(--ln);border-radius:12px;b
 // Guarda sempre o MESMO arquivo dentro da pasta (o Drive mantém as versões anteriores).
 // Só quem mandar a SENHA abaixo consegue ler ou gravar o backup. Não mostre este código a ninguém.
 // Versão 2 (19/12/2026): limite de senhas erradas, registro em Execuções e conferência do backup.
+// Versão 3 (19/12/2026): guarda a planilha do app (.xlsx) na pasta "Planilhas", dentro da pasta do backup.
 const SENHA = "COLE_SUA_SENHA_AQUI";
 const PASTA = "Minha Vida Financeira - backups", ARQ = "financas-backup.json";
 function pasta() { const it = DriveApp.getFoldersByName(PASTA); return it.hasNext() ? it.next() : DriveApp.createFolder(PASTA); }
@@ -309,6 +312,16 @@ function doPost(e) {
     const v = antigos(f).find(y =&gt; !vazio(texto(y)));
     if (v) return resp({ ok: true, nome: v.getName(), d: texto(v) });
     return resp({ ok: false, erro: "Nenhum backup com dados no Drive ainda" });
+  }
+  if (b.a === "planilha") {
+    // Planilha do app: arquivo .xlsx que o próprio app monta. Fica na pasta "Planilhas", nunca mexe no backup.
+    if (typeof b.x !== "string" || b.x.length &gt; 5000000 || !/^[A-Za-z0-9+/]+=*$/.test(b.x)) return resp({ ok: false, erro: "dados" });
+    let bytes; try { bytes = Utilities.base64Decode(b.x); } catch (x) { return resp({ ok: false, erro: "dados" }); }
+    if (bytes.length &lt; 22 || bytes[0] !== 0x50 || bytes[1] !== 0x4B) return resp({ ok: false, erro: "dados" });
+    const it = f.getFoldersByName("Planilhas"), p = it.hasNext() ? it.next() : f.createFolder("Planilhas");
+    const nome = "Planilha " + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH'h'mm") + ".xlsx";
+    const x = p.createFile(Utilities.newBlob(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", nome));
+    return resp({ ok: true, nome: nome, pasta: PASTA + " › Planilhas", url: x.getUrl() });
   }
   return resp({ ok: false, erro: "acao" });
 }</textarea><button class="s" id="dvCp" style="margin-top:6px;width:100%">Copiar código</button></details></div>
@@ -1110,6 +1123,115 @@ document.addEventListener("visibilitychange",()=>{if(document.visibilityState===
 window.addEventListener("online",()=>dvBackup(false));
 setInterval(()=>dvBackup(false),15*60*1000);setTimeout(()=>dvBackup(false),4000);
 dvSt();
+// ---------- Planilha (Excel e Google Planilhas) ----------
+// Monta um arquivo .xlsx com 4 abas: Gastos, Entradas, Contas fixas e Cartões. Só lê os dados, não muda nada.
+// Valores ficam como números e datas como datas, então somar e filtrar funciona no Excel e no Google Planilhas.
+// No navegador o arquivo é baixado. Dentro do app Android ele vai para o Google Drive (pasta do backup), porque o app não baixa arquivos.
+const XL_MIME="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+let xlCrcT=null;
+function xlCrc(b){let t=xlCrcT;if(!t){t=xlCrcT=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}}
+ let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=t[(c^b[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+// Zip simples (sem compressão), o formato por dentro de todo .xlsx.
+function xlZip(fs){const en=new TextEncoder(),d=new Date(),tm=(d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1),dt=((d.getFullYear()-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate();
+ const parts=[],cen=[];let off=0;
+ const h=(n,b)=>{const a=new Uint8Array(n);const v=new DataView(a.buffer);b(v);return a};
+ fs.forEach(([nome,txt])=>{const nm=en.encode(nome),dd=en.encode(txt),crc=xlCrc(dd);
+  const lo=h(30,v=>{v.setUint32(0,0x04034b50,true);v.setUint16(4,20,true);v.setUint16(6,0x0800,true);v.setUint16(8,0,true);v.setUint16(10,tm,true);v.setUint16(12,dt,true);
+   v.setUint32(14,crc,true);v.setUint32(18,dd.length,true);v.setUint32(22,dd.length,true);v.setUint16(26,nm.length,true);v.setUint16(28,0,true)});
+  parts.push(lo,nm,dd);
+  cen.push(h(46,v=>{v.setUint32(0,0x02014b50,true);v.setUint16(4,20,true);v.setUint16(6,20,true);v.setUint16(8,0x0800,true);v.setUint16(10,0,true);v.setUint16(12,tm,true);v.setUint16(14,dt,true);
+   v.setUint32(16,crc,true);v.setUint32(20,dd.length,true);v.setUint32(24,dd.length,true);v.setUint16(28,nm.length,true);v.setUint32(42,off,true)}),nm);
+  off+=30+nm.length+dd.length});
+ const cs=cen.reduce((a,x)=>a+x.length,0);
+ const fim=h(22,v=>{v.setUint32(0,0x06054b50,true);v.setUint16(8,fs.length,true);v.setUint16(10,fs.length,true);v.setUint32(12,cs,true);v.setUint32(16,off,true)});
+ const all=[...parts,...cen,fim],out=new Uint8Array(all.reduce((a,x)=>a+x.length,0));let p=0;all.forEach(x=>{out.set(x,p);p+=x.length});return out}
+const xlEsc=s=>String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g," ").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const xlCol=i=>{let s="";i++;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26)}return s};
+// Data do app (2026-12-19 ou 2026-12) -> número de data do Excel.
+const xlDia=ds=>{const[y,m,d]=String(ds).split("-").map(Number);return Math.round((Date.UTC(y,m-1,d||1)-Date.UTC(1899,11,30))/864e5)};
+// Estilos: 1 cabeçalho, 2 data, 3 dinheiro, 4 total em dinheiro, 5 mês/ano, 6 texto em negrito.
+const XS={cab:1,dia:2,rs:3,tot:4,mes:5,neg:6};
+const xD=ds=>ds?{n:xlDia(ds),s:XS.dia}:"",xM=mk=>mk?{n:xlDia(mk),s:XS.mes}:"",xR=v=>({n:Math.round((+v||0)*100)/100,s:XS.rs});
+// Uma aba: título das colunas, linhas e (opcional) linha de total da coluna de valor.
+function xlAba(cab,lin,larg,tot){const rows=[];let r=1;
+ const cel=(c,i,rr)=>{const ref=xlCol(i)+rr;if(c===""||c==null)return"";
+  if(typeof c==="object"&&c.t!=null)return'<c r="'+ref+'" t="inlineStr"'+(c.s?' s="'+c.s+'"':'')+'><is><t xml:space="preserve">'+xlEsc(c.t)+'</t></is></c>';
+  if(typeof c==="object"&&c.f!=null)return'<c r="'+ref+'" s="'+c.s+'"><f>'+xlEsc(c.f)+'</f><v>'+c.n+'</v></c>';
+  if(typeof c==="object")return'<c r="'+ref+'"'+(c.s?' s="'+c.s+'"':'')+'><v>'+(isFinite(c.n)?c.n:0)+'</v></c>';
+  if(typeof c==="number")return'<c r="'+ref+'"><v>'+(isFinite(c)?c:0)+'</v></c>';
+  return'<c r="'+ref+'" t="inlineStr"'+(c.s?' s="'+c.s+'"':'')+'><is><t xml:space="preserve">'+xlEsc(c)+'</t></is></c>'};
+ const linha=cs=>{rows.push('<row r="'+r+'">'+cs.map((c,i)=>cel(c,i,r)).join("")+'</row>');r++};
+ rows.push('<row r="1">'+cab.map((t,i)=>'<c r="'+xlCol(i)+'1" t="inlineStr" s="'+XS.cab+'"><is><t>'+xlEsc(t)+'</t></is></c>').join("")+'</row>');r=2;
+ lin.forEach(linha);
+ if(tot&&lin.length){const ult=Math.max(2,r-1),i=tot.col,cs=cab.map(()=>"");
+  const soma=tot.n!=null?tot.n:lin.reduce((a,l)=>a+(l[i]&&typeof l[i]==="object"?+l[i].n||0:0),0);
+  cs[tot.rot||0]={t:tot.rotulo||"Total",s:XS.neg};cs[i]={f:tot.f?tot.f(ult):"SUM("+xlCol(i)+"2:"+xlCol(i)+ult+")",n:Math.round(soma*100)/100,s:XS.tot};linha(cs)}
+ (tot&&tot.depois||[]).forEach(linha);
+ return'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
+  '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'+
+  '<cols>'+larg.map((w,i)=>'<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+w+'" customWidth="1"/>').join("")+'</cols>'+
+  '<sheetData>'+rows.join("")+'</sheetData></worksheet>'}
+// O que vai em cada aba.
+function plAbas(){const hj=ymOf(0),cs=CS(),porData=(a,b)=>String(a.date).localeCompare(String(b.date));
+ const g=S.exp.slice().sort(porData).map(e=>{const cr=e.pay==="Crédito",c=cr?cardOf(e):null;
+  return[xD(e.date),e.name||"",e.cat||"",e.pay||"",c?c.name:"",(e.n||1)>1?e.n:1,xR(e.v)]});
+ const en=(S.ent||[]).slice().sort((a,b)=>(a.rec===b.rec?0:a.rec?-1:1)||String(a.date||"").localeCompare(String(b.date||""))).map(x=>x.rec
+  ?[x.name||"",x.cat||"","Todo mês","",x.day||"",xM(x.since),xM(x.ate),xR(fxVal(x,hj)),entIn(x,hj)?"Sim":"Não"]
+  :[x.name||"",x.cat||"","Uma vez",xD(x.date),"","","",xR(x.v),String(x.date).slice(0,7)===hj?"Sim":"Não"]);
+ const fx=S.fix.map(f=>{const p=(f.paid||{})[hj],noMes=fxIn(f,hj);
+  return[f.name||"",f.day||"",xR(fxVal(f,hj)),f.once?"Só uma vez":"Todo mês",xM(f.since),!noMes?"Não é deste mês":p?"Paga":"Falta pagar",p?xD(p.date):"",p?p.pay||"":""]});
+ const pg=[];S.fix.forEach(f=>Object.keys(f.paid||{}).forEach(mk=>{const p=f.paid[mk];if(p)pg.push([xM(mk),f.name||"",xR(fxVal(f,mk)),xD(p.date),p.pay||""])}));
+ pg.sort((a,b)=>(b[0].n-a[0].n)||String(a[1]).localeCompare(String(b[1])));
+ const ca=cs.map(c=>{const k=fatAtual(c),d=fatDatas(k,c),p=fatPaga(k,c);
+  return[c.name,c.fech,c.venc,c===cardPad()?"Sim":"",xM(k),xD(d.vence),xR(fatTot(k,c)),p?"Paga":"Em aberto",p?xD(p):""]});
+ return[
+  {nome:"Gastos",cab:["Data","O que foi","Categoria","Pagamento","Cartão","Parcelas","Valor"],lin:g,larg:[12,32,18,14,16,10,14],tot:{col:6,rot:1}},
+  {nome:"Entradas",cab:["O que é","Categoria","Quando","Data","Dia do mês","Desde","Até","Valor","Entra este mês"],lin:en,larg:[28,16,12,12,11,11,11,14,15]},
+  {nome:"Contas fixas",cab:["Conta","Vence dia","Valor este mês","Repete","Desde","Situação este mês","Paga em","Pago com"],lin:fx,larg:[28,10,15,12,11,18,12,14],
+   tot:{col:2,rot:0,rotulo:"Total deste mês",f:u=>'SUMIF(F2:F'+u+',"<>Não é deste mês",C2:C'+u+')',n:S.fix.filter(f=>fxIn(f,hj)).reduce((a,f)=>a+fxVal(f,hj),0),
+    depois:pg.length?[[],[{t:"Pagamentos anotados",s:XS.neg}],["Mês","Conta","Valor","Pago em","Pago com"].map(t=>({t,s:XS.cab}))].concat(pg):[]}},
+  {nome:"Cartões",cab:["Cartão","Fecha dia","Vence dia","Padrão","Fatura de","Vence em","Valor da fatura","Situação","Paga em"],
+   lin:ca.length?ca:[["Nenhum cartão cadastrado no app."]],larg:[22,10,10,9,11,12,15,12,12]}]}
+// Arquivo .xlsx pronto (bytes).
+function plArquivo(){const ab=plAbas(),X='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',R="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+ const styles=X+'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'+
+  '<numFmts count="3"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="&quot;R$&quot; #,##0.00"/><numFmt numFmtId="166" formatCode="mm/yyyy"/></numFmts>'+
+  '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'+
+  '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFEDE9FE"/><bgColor indexed="64"/></patternFill></fill></fills>'+
+  '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'+
+  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'+
+  '<cellXfs count="7"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'+
+  '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>'+
+  '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'+
+  '<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'+
+  '<xf numFmtId="165" fontId="1" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>'+
+  '<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'+
+  '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'+
+  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+ const fs=[["[Content_Types].xml",X+'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+
+   '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'+
+   ab.map((a,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join("")+'</Types>'],
+  ["_rels/.rels",X+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="'+R+'/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+  ["xl/workbook.xml",X+'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="'+R+'"><sheets>'+ab.map((a,i)=>'<sheet name="'+xlEsc(a.nome)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join("")+'</sheets></workbook>'],
+  ["xl/_rels/workbook.xml.rels",X+'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+ab.map((a,i)=>'<Relationship Id="rId'+(i+1)+'" Type="'+R+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>').join("")+
+   '<Relationship Id="rId'+(ab.length+1)+'" Type="'+R+'/styles" Target="styles.xml"/></Relationships>'],
+  ["xl/styles.xml",styles]].concat(ab.map((a,i)=>["xl/worksheets/sheet"+(i+1)+".xml",xlAba(a.cab,a.lin,a.larg,a.tot)]));
+ return xlZip(fs)}
+const plB64=b=>{let s="";for(let i=0;i<b.length;i+=0x8000)s+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(s)};
+const plNoApp=()=>typeof window.MVFenv==="function";
+dvErros.acao="O script do seu Drive ainda é o antigo e não sabe guardar planilha. Atualize uma vez: no cartão Backup automático (abaixo), abra Como configurar, toque em Copiar código e siga o passo “Já tinha o backup ligado?”.";
+$("pl").onclick=async e=>{const b=e.currentTarget,o=$("plO");let x;
+ try{x=plArquivo()}catch(er){o.innerHTML='<div class="bad">Não consegui montar a planilha.<div class="mt" style="font-size:12px;margin-top:6px;word-break:break-word">Detalhe: '+esc(er.message)+'</div></div>';return}
+ const nome="minha-vida-financeira-"+today()+".xlsx";
+ if(!plNoApp()){const u=URL.createObjectURL(new Blob([x],{type:XL_MIME})),a=document.createElement("a");a.href=u;a.download=nome;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);
+  o.innerHTML='<div class="ok">✅ Planilha baixada: <b>'+esc(nome)+'</b>. Ela fica em Downloads e abre no Excel ou no Google Planilhas.</div>';return}
+ if(!gGet(DU)){o.innerHTML='<div class="bad">No app, a planilha vai para o seu Google Drive. Ligue o backup automático no Drive (cartão logo abaixo) e toque aqui de novo.</div>';return}
+ b.disabled=true;o.innerHTML='<div class="mt">Mandando a planilha para o seu Drive…</div>';
+ try{const j=await dvCall("planilha",{x:plB64(x)}),u=typeof j.url==="string"&&/^https:\/\/(drive|docs)\.google\.com\/[A-Za-z0-9_\-\/?=&.]+$/.test(j.url)?j.url:"";
+  o.innerHTML='<div class="ok">✅ Planilha salva no seu Drive'+(j.nome?': <b>'+esc(j.nome)+'</b>':'')+', na pasta “'+esc(j.pasta||"Minha Vida Financeira - backups")+'”.'+
+   (u?'<a href="'+esc(u)+'" target="_blank" rel="noopener" style="display:block;margin-top:8px;color:var(--pu)">📊 Abrir planilha</a>':'')+'</div>'}
+ catch(er){o.innerHTML='<div class="bad">Não consegui mandar a planilha para o Drive.<div class="mt" style="font-size:12px;margin-top:6px;word-break:break-word">Detalhe: '+esc(er.message)+'</div></div>'}
+ finally{b.disabled=false}};
 // ---------- Virada do dia e do mês ----------
 // Se o app ficar aberto (ou em segundo plano) de um dia para o outro, refaz as contas com a data nova.
 let diaVisto=today();
