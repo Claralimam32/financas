@@ -133,6 +133,7 @@ textarea{width:100%;padding:11px;border:1px solid var(--ln);border-radius:12px;b
       <label id="pw" class="w" hidden>Parcelas<select id="epn"><option value="1">À vista (1x)</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option><option value="5">5x</option><option value="6">6x</option><option value="7">7x</option><option value="8">8x</option><option value="9">9x</option><option value="10">10x</option><option value="11">11x</option><option value="12">12x</option></select></label>
       <div class="mt w" id="pinfo" hidden></div>
       <div class="w"><button type="submit" id="eb">Anotar gasto</button> <button type="button" class="s" id="ecan" hidden>Cancelar edição</button></div></form></div>
+  <div class="card" id="fatC" tabindex="-1"><h2>💳 Fatura do cartão</h2><div id="gFat"></div></div>
   <div class="card"><h2>🧠 Análise inteligente</h2>
     <div class="row" style="gap:8px;align-items:flex-start"><label style="flex:1">Período<select id="aP"><option value="0">Este mês</option><option value="1">Mês passado</option><option value="3">Últimos 3 meses</option></select></label>
     <label style="flex:1">Forma de pagamento<select id="aF"><option value="">Todas</option><option>Pix</option><option>Débito</option><option>Crédito</option><option>Dinheiro</option></select></label></div>
@@ -351,6 +352,10 @@ function limpa(r){
   if(has(f,"vs"))f.vs=A(f.vs).filter(x=>M(x.from)).map(x=>({from:x.from,v:N(x.v,-BIG,BIG)}))});
  r.goals.forEach(g=>{g.id=I(g.id);g.name=T(g.name,100);g.target=N(g.target,0,BIG);g.saved=N(g.saved,-BIG,BIG)});
  r.rem.forEach(x=>{x.id=I(x.id);x.text=T(x.text,200);x.date=D(x.date);x.done=!!x.done});
+ // Cartão de crédito: dia em que a fatura fecha, dia em que vence e faturas marcadas como pagas.
+ if(has(r,"card")){const c=r.card;if(!c||typeof c!=="object"||Array.isArray(c))delete r.card;
+  else{const o={fech:Math.round(N(c.fech,0,31)),venc:Math.round(N(c.venc,0,31)),pg:{}};
+   if(c.pg&&typeof c.pg==="object"&&!Array.isArray(c.pg))Object.keys(c.pg).forEach(k=>{if(M(k)&&c.pg[k])o.pg[k]=D(c.pg[k])});r.card=o}}
  // Entradas do mês. Dados antigos: a renda fixa vira a entrada "Salário", todo mês.
  if(!Array.isArray(r.ent)){if(r.inc>0){r.ent=[{id:"salario",name:"Salário",v:r.inc,cat:"Salário",rec:true,day:0}];window.__mvfMig=1}else r.ent=[]}
  r.ent=A(r.ent);
@@ -402,12 +407,58 @@ function fxState(f){const n=new Date(),last=new Date(n.getFullYear(),n.getMonth(
 function ownRem(){return S.rem.filter(r=>!r.done&&r.date<=fmt(addD(7))).sort((a,b)=>a.date.localeCompare(b.date)).map(r=>{
  const k=Math.round((new Date(r.date+"T00:00:00")-new Date(today()+"T00:00:00"))/864e5);
  return '<div class="it"><span>📌 <b>'+esc(r.text)+'</b><br>'+cal(r.text,r.date,false)+'</span><span><span class="tg '+(k<0?"r":k<=1?"p":"")+'">'+(k<0?"Atrasado":k===0?"Hoje":k===1?"Amanhã":r.date.split("-").reverse().slice(0,2).join("/"))+'</span> <button class="s" data-rd="'+r.id+'">Feito</button></span></div>'}).join("")}
-function reminders(c){const o=ownRem(),b=remBase(c);return o?o+(b.includes('class="empty"')?"":b):b}
+function reminders(c){const o=ownRem()+fatRem(),b=remBase(c);return o?o+(b.includes('class="empty"')?"":b):b}
 
 function expand(){const out=[];S.exp.forEach(e=>{const n=e.n||1;if(n<=1){out.push(e);return}
  const base=Math.floor(e.v/n*100)/100,[y,m,d]=e.date.split("-").map(Number);
  for(let i=0;i<n;i++){const dt=new Date(y,m-1+i,1),ld=new Date(dt.getFullYear(),dt.getMonth()+1,0).getDate();
   out.push(Object.assign({},e,{v:i===n-1?Math.round((e.v-base*(n-1))*100)/100:base,date:dt.getFullYear()+"-"+pad(dt.getMonth()+1)+"-"+pad(Math.min(d,ld)),pi:i+1,pn:n}))}});return out}
+// FATURA DO CARTÃO
+// Compra feita antes do dia do fechamento cai na fatura que fecha naquele mês; no dia do fechamento ou depois, na seguinte.
+// Cada fatura é chamada pelo mês em que vence. Parcela 2 cai na fatura seguinte, e assim por diante.
+let fatOff=0;
+const ldm=(y,m)=>new Date(y,m,0).getDate();
+const ymAdd=(mk,k)=>{const[y,m]=mk.split("-").map(Number);return ymd(new Date(y,m-1+k,1))};
+const cardOk=()=>!!(S.card&&S.card.fech>=1&&S.card.venc>=1);
+const ddmm=ds=>ds.split("-").reverse().slice(0,2).join("/");
+const mesAno=mk=>{const[y,m]=mk.split("-").map(Number);return new Date(y,m-1,1).toLocaleDateString("pt-BR",{month:"long",year:"numeric"})};
+function fatDe(ds){const c=S.card,[y,m,d]=ds.split("-").map(Number);let cm=ymd(new Date(y,m-1,1));
+ if(d>=Math.min(c.fech,ldm(y,m)))cm=ymAdd(cm,1);return c.venc>c.fech?cm:ymAdd(cm,1)}
+function fatDatas(k){const c=S.card,cm=c.venc>c.fech?k:ymAdd(k,-1),[cy,cmo]=cm.split("-").map(Number),[ky,kmo]=k.split("-").map(Number);
+ return{fecha:cm+"-"+pad(Math.min(c.fech,ldm(cy,cmo))),vence:k+"-"+pad(Math.min(c.venc,ldm(ky,kmo)))}}
+function fatItens(){const o=[];if(!cardOk())return o;
+ S.exp.filter(e=>e.pay==="Crédito").forEach(e=>{const n=e.n||1,k0=fatDe(e.date),base=Math.floor(e.v/n*100)/100;
+  for(let i=0;i<n;i++)o.push({k:ymAdd(k0,i),name:e.name,v:n>1?(i===n-1?Math.round((e.v-base*(n-1))*100)/100:base):e.v,date:e.date,pi:n>1?i+1:0,pn:n})});
+ S.fix.forEach(f=>Object.keys(f.paid||{}).forEach(mk=>{const p=f.paid[mk];if(p&&p.pay==="Crédito")o.push({k:fatDe(p.date),name:f.name,v:fxVal(f,mk),date:p.date,pi:0,pn:1,fx:1})}));
+ return o}
+const fatTot=(k,it)=>Math.round((it||fatItens()).filter(x=>x.k===k).reduce((a,x)=>a+x.v,0)*100)/100;
+const fatPaga=k=>(S.card&&S.card.pg||{})[k];
+// A fatura a pagar agora: a que já fechou e ainda não venceu (se não estiver paga) ou a que está aberta.
+function fatAtual(){let k=fatDe(today());const p=ymAdd(k,-1);if(fatDatas(p).vence>=today()&&!fatPaga(p))k=p;return k}
+function fatTag(k,t){const d=fatDatas(k),h=today(),p=fatPaga(k);
+ if(p)return'<span class="tg g">Paga em '+ddmm(p)+'</span>';
+ if(h<d.fecha)return'<span class="tg">Aberta</span>';
+ if(h<=d.vence)return'<span class="tg '+(t>0?"p":"g")+'">Fechada</span>';
+ return'<span class="tg">Venceu em '+ddmm(d.vence)+'</span>'}
+function fatForm(){const c=S.card||{};
+ return'<form id="fcd"><label>Dia que a fatura fecha<input name="fe" type="number" min="1" max="31" required placeholder="Ex.: 3" value="'+(c.fech||"")+'"></label>'+
+ '<label>Dia que a fatura vence<input name="fv" type="number" min="1" max="31" required placeholder="Ex.: 10" value="'+(c.venc||"")+'"></label>'+
+ '<div class="w"><button type="submit">Salvar dias do cartão</button></div></form>'}
+function fatHtml(){
+ if(!cardOk())return'<p class="mt" style="margin-top:0">Informe os dias do seu cartão. Eles aparecem no app do banco ou na própria fatura. Depois disso, cada compra no crédito, à vista ou parcelada, vai para a fatura certa.</p>'+fatForm();
+ const it=fatItens(),k=ymAdd(fatAtual(),fatOff),d=fatDatas(k),t=fatTot(k,it),h=today(),p=fatPaga(k);
+ const nav='<div class="row" style="margin-bottom:8px"><button class="s" data-ca="-1" aria-label="Fatura anterior"'+(fatOff<=-12?' disabled style="opacity:.4"':"")+'>◀</button><b style="text-transform:capitalize">Fatura de '+mesAno(k)+'</b><button class="s" data-ca="1" aria-label="Próxima fatura"'+(fatOff>=24?' disabled style="opacity:.4"':"")+'>▶</button></div>';
+ const ls=it.filter(x=>x.k===k).sort((a,b)=>b.date.localeCompare(a.date)||a.name.localeCompare(b.name));
+ let o=nav+'<div class="row mt"><span>Fecha '+ddmm(d.fecha)+' · vence '+ddmm(d.vence)+'</span>'+fatTag(k,t)+'</div>'+
+  '<div class="row" style="margin:8px 0 4px"><span>Total da fatura</span><b class="big" style="color:'+(t>0?"var(--pk)":"var(--gn)")+'">'+brl(t)+'</b></div>';
+ if(t>0&&h>=d.fecha)o+='<div class="pay">'+(p?'<button class="s" data-cu="'+k+'">Desfazer pagamento</button>':'<button data-cp="'+k+'">Marcar fatura como paga</button>'+(h<=d.vence?cal("Fatura do cartão",d.vence,false):""))+'</div>';
+ o+=ls.length?ls.map(x=>'<div class="it"><span><b>'+esc(x.name)+'</b><br><span class="mt">'+(x.pi?"parcela "+x.pi+" de "+x.pn+" · ":"")+(x.fx?"conta fixa paga em ":"compra em ")+ddmm(x.date)+'</span></span><b>'+brl(x.v)+'</b></div>').join(""):empty(h<d.fecha?"Nenhuma compra no crédito nesta fatura ainda.":"Nenhuma compra no crédito nesta fatura.");
+ const nx=[];for(let i=1;i<=12&&nx.length<6;i++){const q=ymAdd(k,i),v=fatTot(q,it);if(v)nx.push([q,v])}
+ if(nx.length)o+='<div style="margin-top:12px"><b>Próximas faturas</b>'+nx.map(([q,v])=>'<div class="it"><span style="text-transform:capitalize">'+mesAno(q)+'<br><span class="mt" style="text-transform:none">vence '+ddmm(fatDatas(q).vence)+'</span></span><b>'+brl(v)+'</b></div>').join("")+'</div>';
+ return o+'<details style="margin-top:10px"><summary>⚙️ Dias do cartão</summary><p class="mt">Fecha dia '+S.card.fech+' e vence dia '+S.card.venc+'. Melhor dia para comprar: dia '+S.card.fech+' (a compra só entra na fatura seguinte).</p>'+fatForm()+'</details>'}
+function fatRem(){if(!cardOk())return"";const k=fatAtual(),d=fatDatas(k),t=fatTot(k);if(!(t>0)||fatPaga(k)||today()<d.fecha)return"";
+ const kd=Math.round((new Date(d.vence+"T00:00:00")-new Date(today()+"T00:00:00"))/864e5);if(kd<0||kd>7)return"";
+ return'<div class="it"><span>💳 <b>Fatura do cartão</b><br><span class="mt">'+brl(t)+'</span> '+cal("Fatura do cartão",d.vence,false)+'</span><span><span class="tg '+(kd<=1?"r":"p")+'">'+(kd===0?"Vence hoje":kd===1?"Amanhã":"Vence em "+kd+" d")+'</span> <button class="s" data-go="gastos" data-f="fatC">Ver</button></span></div>'}
 function calc(){
  const m=ymOf(0),em=expand().filter(e=>e.date.startsWith(m)),et=em.reduce((a,e)=>a+e.v,0),ft=S.fix.filter(f=>fxIn(f,ymOf(0))).reduce((a,f)=>a+fxVal(f,ymOf(0)),0);
  const open=S.debts.reduce((a,d)=>a+d.bal,0),mins=S.debts.filter(d=>d.bal>0).reduce((a,d)=>a+d.min,0);
@@ -518,6 +569,7 @@ function render(){
  // GASTOS
  $("gSum").innerHTML=mini("m1","Entradas do mês",brl(c.inc),"")+mini("m2","Gastos do mês",brl(c.et),"")+mini("m3","Contas fixas",brl(c.ft),"")+'<div class="mini m1" style="grid-column:1/-1">Sobra no mês<b style="color:'+(c.left<0?"var(--rd)":"var(--gn)")+'">'+brl(c.left)+'</b>Gasto hoje: '+brl(S.exp.filter(e=>e.date===today()).reduce((a,e)=>a+e.v,0))+'</div>';
  $("gEnt").innerHTML=entHtml();
+ $("gFat").innerHTML=fatHtml();
  let wh="";
  if(!tot)wh=empty("Anote gastos para ver para onde o dinheiro está indo.");
  else{wh='<div class="mt">Maior gasto do mês: <b>'+esc(rows[0].n)+'</b> ('+Math.round(rows[0].v/tot*100)+'% de '+brl(tot)+')</div>';
@@ -675,11 +727,17 @@ document.addEventListener("click",e=>{
   if(D.iat&&sure(d,"Confirmar?")){const x=S.ent.find(z=>z.id===D.iat);if(x){x.ate=ymOf(entOff);save();render()}}
   if(D.ix&&sure(d,(S.ent.find(z=>z.id===D.ix)||{}).rec?"Apagar de todos os meses?":"Confirmar exclusão")){if(entEdit===D.ix)stopEnt();S.ent=S.ent.filter(z=>z.id!==D.ix);save();render()}
   if(D.ied){const x=S.ent.find(z=>z.id===D.ied);if(x){entEdit=x.id;$("entD").open=true;$("inN").value=x.name;$("inV").value=x.v;$("inD").value=x.date;$("inC").value=[...$("inC").options].some(o=>o.value===x.cat)?x.cat:"Outros";$("inR").value="o";$("inB").textContent="Salvar alterações";$("inX").hidden=false;$("fin").scrollIntoView({behavior:"smooth"});$("inN").focus()}}
+ if(D.ca){fatOff=Math.min(24,Math.max(-12,fatOff+parseInt(D.ca)));render()}
+ if(D.cp&&S.card){S.card.pg=S.card.pg||{};S.card.pg[D.cp]=today();save();render()}
+ if(D.cu&&S.card&&S.card.pg){delete S.card.pg[D.cu];save();render()}
  if(D.gf){const v=parseFloat($("g"+D.gf).value);if(!(v>0))return;S.goals.find(z=>z.id===D.gf).saved+=v;save();render()}
 });
 $("f").addEventListener("submit",e=>{e.preventDefault();const v=parseFloat($("v").value);if(!(v>0))return;
  S.debts.push({id:uid(),name:$("n").value.trim(),bal:v,orig:v,rate:parseFloat($("j").value)||0,min:parseFloat($("m").value)||0,day:parseInt($("d").value)||0,hist:[],created:Date.now()});
  save();e.target.reset();$("j").value=0;$("m").value=0;render()});
+$("gFat").addEventListener("submit",e=>{const F=e.target;if(F.id!=="fcd")return;e.preventDefault();
+ const fe=parseInt(F.elements.fe.value),fv=parseInt(F.elements.fv.value);if(!(fe>=1&&fe<=31&&fv>=1&&fv<=31))return;
+ S.card=Object.assign({pg:{}},S.card||{},{fech:fe,venc:fv});fatOff=0;save();render();pwUpd()});
 $("dLs").addEventListener("submit",e=>{const F=e.target,id=F.dataset.def;if(!id)return;e.preventDefault();const x=S.debts.find(z=>z.id===id);if(!x)return;
  const nm=F.n.value.trim();if(!nm)return;x.name=nm;const b=parseFloat(F.b.value);if(b>=0)x.bal=Math.round(b*100)/100;
  x.rate=parseFloat(F.j.value)||0;x.min=parseFloat(F.m.value)||0;x.day=Math.min(31,Math.max(0,parseInt(F.d.value)||0));dEd=null;save();render()});
@@ -698,9 +756,12 @@ $("inC").addEventListener("change",()=>{if(!entEdit)$("inR").value=$("inC").valu
 $("inX").onclick=stopEnt;
 $("fg").addEventListener("submit",e=>{e.preventDefault();const t=parseFloat($("gt").value);if(!(t>0))return;
  S.goals.push({id:uid(),name:$("gn").value.trim(),target:t,saved:parseFloat($("gs").value)||0});save();e.target.reset();$("gs").value=0;render()});
-function pwUpd(){const cr=$("ep").value==="Crédito";$("pw").hidden=!cr;if(!cr)$("epn").value="1";const n=parseInt($("epn").value)||1,v=parseFloat($("ev").value);
- $("pinfo").hidden=!(cr&&n>1&&v>0);if(!$("pinfo").hidden)$("pinfo").textContent=n+"x de "+brl(v/n)+". A primeira parcela entra neste mês."}
-$("ep").addEventListener("change",pwUpd);$("epn").addEventListener("change",pwUpd);$("ev").addEventListener("input",pwUpd);
+function pwUpd(){const cr=$("ep").value==="Crédito";$("pw").hidden=!cr;if(!cr)$("epn").value="1";const n=parseInt($("epn").value)||1,v=parseFloat($("ev").value),ok=cr&&v>0&&cardOk();
+ $("pinfo").hidden=!(cr&&v>0&&(n>1||ok));if($("pinfo").hidden)return;let t=n>1?n+"x de "+brl(v/n)+". ":"";
+ if(ok){const ds=/^\d{4}-\d{2}-\d{2}$/.test($("ed").value)?$("ed").value:today(),k=fatDe(ds);
+  t+=(n>1?"A 1ª parcela cai":"Cai")+" na fatura que vence em "+ddmm(fatDatas(k).vence)+(n>1?" e a última na de "+mesAno(ymAdd(k,n-1))+".":".")}
+ else t+="A primeira parcela entra neste mês.";$("pinfo").textContent=t}
+$("ep").addEventListener("change",pwUpd);$("ed").addEventListener("change",pwUpd);$("epn").addEventListener("change",pwUpd);$("ev").addEventListener("input",pwUpd);
 $("ecan").onclick=()=>{stopEdit();$("en").value="";$("ev").value=""};
 $("fr").addEventListener("submit",e=>{e.preventDefault();S.rem.push({id:uid(),text:$("rt").value.trim(),date:$("rdt").value,done:false});save();$("rt").value="";$("rdt").value=today();render()});
 $("nm").addEventListener("input",()=>{S.name=$("nm").value.trim();save();render()});
@@ -743,7 +804,8 @@ function ctx(){const c=calc(),m=ymOf(0);
   contas_fixas:S.fix.map(f=>({nome:f.name,valor:fxVal(f,m),dia:f.day,paga_no_mes:!!(f.paid||{})[m],forma:((f.paid||{})[m]||{}).pay})),
   dividas:S.debts.filter(d=>d.bal>0).map(d=>({nome:d.name,saldo:d.bal,juros_mes_pct:d.rate,parcela_min:d.min,dia:d.day})),
   gastos_ultimos_60_dias:S.exp.filter(e=>e.date>=fmt(addD(-60))).map(e=>({nome:e.name,valor:e.v,categoria:e.cat,forma:e.pay,parcelas:e.n||1,data:e.date})),
-  metas:S.goals.map(g=>({nome:g.name,meta:g.target,juntado:g.saved}))})}
+  metas:S.goals.map(g=>({nome:g.name,meta:g.target,juntado:g.saved})),
+  cartao_de_credito:cardOk()?{fecha_dia:S.card.fech,vence_dia:S.card.venc,faturas:[0,1,2,3].map(i=>{const k=ymAdd(fatAtual(),i);return{vence:fatDatas(k).vence,total:fatTot(k),paga:!!fatPaga(k)}})}:null})}
 const aiErr=e=>'<div class="bad">'+(e&&e.code==="offline"?"Sem internet agora. A IA precisa de conexão; o resto do app funciona offline.":e&&e.code==="bad_key"?"A chave do Gemini não funcionou. Confira em Mais › IA (Google Gemini).":e&&e.code==="no_model"?"Modelo do Gemini não encontrado. Confira o nome do modelo em Mais › IA.":e&&e.code==="blocked"?"O Gemini não respondeu a essa pergunta. Tente escrever de outro jeito.":e&&e.code==="not_granted"?"A permissão foi negada. Toque de novo e permita.":e&&e.code==="rate_limited"?"Muitos pedidos seguidos. Espere um pouco.":e&&e.code==="timeout"?"O Google demorou demais para responder. Tente de novo.":e&&e.code==="net"?"Não consegui falar com o Google. Desligue bloqueador de anúncios/VPN e tente de novo.":"Não consegui agora. Tente de novo em instantes.")+(e&&e.message&&e.code!=="offline"?'<div class="mt" style="font-size:12px;margin-top:6px;word-break:break-word">Detalhe: '+esc(String(e.message).slice(0,300))+'</div>':"")+'</div>';
 const box=t=>'<div class="it" style="display:block;white-space:pre-wrap">'+esc(t)+'</div>';
 $("cb").onclick=async()=>{const q=$("cq").value.trim();if(!q)return;const o=$("co");o.innerHTML='<div class="mt">Pensando…</div>';
