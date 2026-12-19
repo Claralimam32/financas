@@ -48,6 +48,7 @@ header span.lg{font-size:26px}
 .dn{width:130px;height:130px;border-radius:50%;flex:none;display:grid;place-items:center}
 .dn div{width:78px;height:78px;border-radius:50%;background:var(--cd);display:grid;place-items:center;text-align:center;font-weight:800;font-size:13px;line-height:1.2}
 .lg2{flex:1;font-size:13px}.lg2 div{display:flex;justify-content:space-between;gap:6px;margin:3px 0}
+.mesG text{font-family:inherit}.mesL{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--mt);margin:2px 0 6px}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px}
 .qa{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 button{font:inherit;font-weight:700;cursor:pointer;border-radius:12px;border:0;padding:11px 14px;background:var(--pu);color:var(--on)}
@@ -140,6 +141,7 @@ textarea{width:100%;padding:11px;border:1px solid var(--ln);border-radius:12px;b
       <div class="w"><button type="submit" id="eb">Anotar gasto</button> <button type="button" class="s" id="ecan" hidden>Cancelar edição</button></div></form>
     <details id="catD" style="margin-top:10px"><summary>🏷️ Suas categorias</summary><div id="gCat" style="margin-top:6px"></div></details></div>
   <div class="card" data-sec="c" id="fatC" tabindex="-1"><h2>💳 Fatura do cartão</h2><div id="gFat"></div></div>
+  <div class="card" data-sec="l" id="mesC" tabindex="-1"><h2>📅 Mês a mês</h2><div id="gMes"></div></div>
   <div class="card" data-sec="l" id="limC" tabindex="-1"><h2>🚦 Limite por categoria</h2><div id="gLim"></div></div>
   <div class="card" data-sec="l"><h2>🧠 Análise inteligente</h2>
     <div class="row" style="gap:8px;align-items:flex-start"><label style="flex:1">Período<select id="aP"><option value="0">Este mês</option><option value="1">Mês passado</option><option value="3">Últimos 3 meses</option></select></label>
@@ -515,6 +517,44 @@ function calc(){
  const inc=entMes(m);return{m,em,et,ft,open,mins,paid,due,inc,left:inc-ft-et,real:ft+et};
 }
 function cats(m){const o={};expand().filter(e=>e.date.startsWith(m)).forEach(e=>o[e.cat]=(o[e.cat]||0)+e.v);return o}
+// MÊS A MÊS
+// Mostra, lado a lado, quanto saiu (gastos do mês + contas fixas do mês) e quanto sobrou (entradas − gastos − contas fixas),
+// com a mesma conta do Resumo do mês. Compra parcelada conta a parcela de cada mês. Só lê os dados, não muda nada.
+let mesN=6;
+function mesIni(){let m=ymOf(0);const v=k=>{if(k&&/^\d{4}-\d{2}/.test(k)&&k.slice(0,7)<m)m=k.slice(0,7)};
+ S.exp.forEach(e=>v(e.date));(S.ent||[]).forEach(x=>v(x.rec?x.since:x.date));S.fix.forEach(f=>{v(f.since);Object.keys(f.paid||{}).forEach(v)});return m}
+function mesDados(n){const fim=ymOf(0),ini=mesIni(),ex=expand(),o=[];
+ for(let i=n-1;i>=0;i--){const mk=ymOf(-i);if(mk<ini)continue;
+  const g=ex.filter(e=>e.date.startsWith(mk)).reduce((a,e)=>a+e.v,0),f=S.fix.filter(x=>fxIn(x,mk)).reduce((a,x)=>a+fxVal(x,mk),0),en=entMes(mk);
+  o.push({mk,en:r2(en),g:r2(g),f:r2(f),sai:r2(g+f),sob:r2(en-g-f),atual:mk===fim})}
+ return o}
+const mesCurto=mk=>{const[y,m]=mk.split("-").map(Number);return new Date(y,m-1,1).toLocaleDateString("pt-BR",{month:"short"}).replace(".","")};
+const mesM=mk=>{const t=mesAno(mk);return t.charAt(0).toUpperCase()+t.slice(1)};
+const mesK=v=>{const a=Math.abs(v),t=a>=1000?(a/1000).toFixed(a>=10000?0:1).replace(".",",")+" mil":String(Math.round(a));return(v<0?"−":"")+t};
+function mesHtml(){const tem=mesDados(24).length,ds=mesDados(mesN);
+ if(!ds.some(d=>d.en||d.sai))return empty("O gráfico aparece quando você anotar entradas e gastos.");
+ const W=320,H=170,top=16,base=H-26,mx=Math.max(1,...ds.map(d=>Math.max(d.sai,d.sob))),mn=Math.min(0,...ds.map(d=>d.sob)),rg=mx-mn,
+  Y=v=>top+(mx-v)/rg*(base-top),z=Y(0),gw=(W-16)/ds.length,bw=Math.min(26,gw*0.34),lab=ds.length<=6;
+ let g='<svg class="mesG" viewBox="0 0 '+W+' '+H+'" style="width:100%" role="img" aria-label="'+esc(ds.map(d=>mesAno(d.mk)+": saiu "+brl(d.sai)+", sobrou "+brl(d.sob)).join("; "))+'">';
+ g+='<line x1="8" x2="'+(W-8)+'" y1="'+z+'" y2="'+z+'" stroke="var(--ln)" stroke-width="1.5"/>';
+ ds.forEach((d,i)=>{const cx=8+gw*i+gw/2,x1=cx-bw-2,x2=cx+2,ys=Y(d.sai),yo=Y(d.sob),cs=d.sob<0?"var(--rd)":"var(--gn)";
+  g+='<rect x="'+x1+'" y="'+Math.min(ys,z)+'" width="'+bw+'" height="'+Math.max(d.sai?1.5:0,Math.abs(z-ys))+'" rx="3" fill="var(--pk)"'+(d.atual?' opacity=".55"':"")+'/>';
+  g+='<rect x="'+x2+'" y="'+Math.min(yo,z)+'" width="'+bw+'" height="'+Math.max(d.sob?1.5:0,Math.abs(z-yo))+'" rx="3" fill="'+cs+'"'+(d.atual?' opacity=".55"':"")+'/>';
+  if(lab){if(d.sai)g+='<text x="'+(x1+bw/2)+'" y="'+(Math.min(ys,z)-3)+'" text-anchor="middle" font-size="9" fill="var(--mt)">'+mesK(d.sai)+'</text>';
+   if(d.sob)g+='<text x="'+(x2+bw/2)+'" y="'+(d.sob<0?Math.max(yo,z)+10:Math.min(yo,z)-3)+'" text-anchor="middle" font-size="9" fill="'+cs+'">'+mesK(d.sob)+'</text>'}
+  g+='<text x="'+cx+'" y="'+(H-10)+'" text-anchor="middle" font-size="11" fill="var(--mt)"'+(d.atual?' font-weight="800"':"")+'>'+mesCurto(d.mk)+'</text>';
+  if(d.atual)g+='<text x="'+cx+'" y="'+(H-0.5)+'" text-anchor="middle" font-size="8" fill="var(--mt)">até hoje</text>'});
+ g+='</svg>';
+ let o=(tem>6?'<div class="pills" role="group" aria-label="Quantos meses mostrar">'+[6,12].map(n=>'<button data-mn="'+n+'" class="'+(mesN===n?"on":"")+'" aria-pressed="'+(mesN===n)+'">Últimos '+n+' meses</button>').join("")+'</div>':"");
+ o+='<div class="mesL"><span><i class="dot" style="background:var(--pk)"></i>Saiu (gastos e contas fixas)</span><span><i class="dot" style="background:var(--gn)"></i>Sobrou</span></div>'+g;
+ const fe=ds.filter(d=>!d.atual&&(d.en||d.sai));
+ if(fe.length>=2){const bo=fe.reduce((a,d)=>d.sob>a.sob?d:a),me=r2(fe.reduce((a,d)=>a+d.sob,0)/fe.length);
+  o+='<div class="mt" style="margin-top:6px">Melhor mês: <b>'+mesM(bo.mk)+'</b>, sobrou '+brl(bo.sob)+'. Em média sobraram '+brl(me)+' por mês'+(fe.length<ds.length?" (sem contar este mês, que ainda não acabou)":"")+'.</div>'}
+ else if(ds.length===1)o+='<div class="mt" style="margin-top:6px">Os próximos meses vão aparecer aqui, lado a lado com este.</div>';
+ else o+='<div class="mt" style="margin-top:6px">Este mês ainda não acabou, por isso a barra dele está mais clara.</div>';
+ o+='<details style="margin-top:8px"><summary>Ver valores de cada mês</summary>'+ds.slice().reverse().map(d=>'<div class="it" style="display:block"><div class="row"><b>'+mesM(d.mk)+(d.atual?" (até hoje)":"")+'</b><b style="color:'+(d.sob<0?"var(--rd)":"var(--gn)")+'">'+brl(d.sob)+'</b></div>'+
+  '<div class="mt">Entrou '+brl(d.en)+' · gastos '+brl(d.g)+' · contas fixas '+brl(d.f)+'</div></div>').join("")+'</details>';
+ return o}
 // LIMITE POR CATEGORIA
 // Ela define quanto quer gastar no máximo por mês em cada categoria. Conta os gastos do mês como o gráfico por categoria
 // (compra parcelada conta a parcela de cada mês). O aviso começa em 80% do limite.
@@ -694,6 +734,7 @@ function render(){
  $("gEnt").innerHTML=entHtml();
  $("gFat").innerHTML=fatHtml();cardOpts();
  $("gLim").innerHTML=limHtml();
+ $("gMes").innerHTML=mesHtml();
  ecOpts();$("gCat").innerHTML=catHtml();
  let wh="";
  if(!tot)wh=empty("Anote gastos para ver para onde o dinheiro está indo.");
@@ -828,6 +869,7 @@ document.addEventListener("click",e=>{
  const d=e.target.closest("button");if(!d)return;const D=d.dataset;
  if(D.t)go(D.t);
  if(D.gs)gSec(D.gs,true);
+ if(D.mn){mesN=+D.mn===12?12:6;$("gMes").innerHTML=mesHtml()}
  if(D.go){go(D.go);const f=D.f&&$(D.f);if(D.go==="gastos"){const sc=f&&f.closest("[data-sec]");gSec(sc?sc.dataset.sec:"a")}if(f){const dd=f.closest("details");if(dd)dd.open=true;f.focus()}}
  if(D.st){S.strat=D.st;save();render()}
  if(D.pay){const v=parseFloat($("p"+D.pay).value);if(!(v>0))return;const x=S.debts.find(z=>z.id===D.pay),p=Math.min(v,x.bal);x.bal=Math.round((x.bal-p)*100)/100;(x.hist=x.hist||[]).push({t:Date.now(),v:p});save();render()}
