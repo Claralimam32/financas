@@ -2,6 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://generativelanguage.googleapis.com https://script.google.com https://script.googleusercontent.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Minha Vida Financeira</title>
 <meta name="theme-color" content="#4a1466">
@@ -223,6 +224,7 @@ textarea{width:100%;padding:11px;border:1px solid var(--ln);border-radius:12px;b
       <textarea id="dvC" rows="5" readonly>// Backup do app Minha Vida Financeira no seu Google Drive
 // Guarda sempre o MESMO arquivo dentro da pasta (o Drive mantém as versões anteriores).
 // Só quem mandar a SENHA abaixo consegue ler ou gravar o backup. Não mostre este código a ninguém.
+// Versão 2 (19/12/2026): limite de senhas erradas, registro em Execuções e conferência do backup.
 const SENHA = "COLE_SUA_SENHA_AQUI";
 const PASTA = "Minha Vida Financeira - backups", ARQ = "financas-backup.json";
 function pasta() { const it = DriveApp.getFoldersByName(PASTA); return it.hasNext() ? it.next() : DriveApp.createFolder(PASTA); }
@@ -244,15 +246,36 @@ function senhaCerta(s) {
   let d = 0; for (let i = 0; i &lt; s.length; i++) d |= s.charCodeAt(i) ^ SENHA.charCodeAt(i);
   return d === 0;
 }
+// Registro: cada senha errada aparece em Execuções (script.google.com) com a data.
+// Depois de 10 senhas erradas em 15 minutos, o script recusa tudo por 15 minutos.
+const LIMITE = 10, JANELA = 900;
+function bloqueado() { return +(CacheService.getScriptCache().get("erros") || 0) &gt;= LIMITE; }
+function anotaErro(motivo) {
+  const c = CacheService.getScriptCache(), n = +(c.get("erros") || 0) + 1;
+  c.put("erros", String(n), JANELA);
+  console.warn("Pedido recusado (" + motivo + "), " + n + " nos últimos 15 minutos");
+  if (n === LIMITE) console.error("Muitas senhas erradas: backup bloqueado por 15 minutos");
+}
+// Confere se o backup tem o formato do app antes de gravar.
+function backupValido(t) {
+  if (typeof t !== "string" || t.length &gt; 5000000 || t.charAt(0) !== "{") return false;
+  try { const r = JSON.parse(t); return !!r &amp;&amp; Array.isArray(r.debts) &amp;&amp; ["exp", "fix", "goals", "rem"].every(k =&gt; r[k] == null || Array.isArray(r[k])); }
+  catch (e) { return false; }
+}
 function doGet() { return resp({ ok: true, app: "mvf" }); }
 function doPost(e) {
-  let b; try { b = JSON.parse(e.postData.contents); } catch (x) { return resp({ ok: false, erro: "pedido" }); }
+  if (bloqueado()) { console.warn("Pedido recusado durante o bloqueio"); return resp({ ok: false, erro: "bloqueado" }); }
+  const corpo = e &amp;&amp; e.postData &amp;&amp; e.postData.contents || "";
+  if (corpo.length &gt; 5100000) { anotaErro("pedido grande demais"); return resp({ ok: false, erro: "grande" }); }
+  let b; try { b = JSON.parse(corpo); } catch (x) { anotaErro("pedido inválido"); return resp({ ok: false, erro: "pedido" }); }
+  if (!b || typeof b !== "object") { anotaErro("pedido inválido"); return resp({ ok: false, erro: "pedido" }); }
   if (SENHA === "COLE_SUA_SENHA_AQUI" || SENHA.length &lt; 12) return resp({ ok: false, erro: "sem_senha" });
-  if (!senhaCerta(b.s)) return resp({ ok: false, erro: "senha" });
+  if (!senhaCerta(b.s)) { anotaErro("senha errada"); return resp({ ok: false, erro: "senha" }); }
   const f = pasta();
   if (b.a === "teste") return resp({ ok: true, pasta: PASTA });
   if (b.a === "salvar") {
-    if (typeof b.d !== "string" || b.d.charAt(0) !== "{") return resp({ ok: false, erro: "dados" });
+    if (typeof b.d === "string" &amp;&amp; b.d.length &gt; 5000000) return resp({ ok: false, erro: "grande" });
+    if (!backupValido(b.d)) return resp({ ok: false, erro: "dados" });
     const x = arquivo(f);
     // Não troca um backup com dados por um backup vazio.
     if (vazio(b.d) &amp;&amp; x &amp;&amp; !vazio(texto(x))) return resp({ ok: false, erro: "vazio" });
@@ -270,7 +293,7 @@ function doPost(e) {
 }</textarea><button class="s" id="dvCp" style="margin-top:6px;width:100%">Copiar código</button></details></div>
   <div class="card"><h2>Importar backup</h2><p class="mt">Cole aqui o backup exportado (de outro aparelho ou outra conta). Isso substitui os dados atuais.</p>
     <textarea id="imT" rows="4" placeholder='Cole o texto que começa com {"debts":...'></textarea>
-    <label style="margin-top:8px">Ou escolha o arquivo de backup (.json)<input type="file" id="imF" accept=".json,application/json,text/plain,*/*"></label>
+    <label style="margin-top:8px">Ou escolha o arquivo de backup (.json)<input type="file" id="imF" accept=".json,.txt,application/json,text/plain"></label>
     <button id="imB" style="margin-top:8px;width:100%">Importar backup</button><div id="imO" style="margin-top:8px" aria-live="polite"></div></div>
 </section>
 </div>
@@ -289,8 +312,39 @@ const K="quitando.v1";
 let S={debts:[],exp:[],fix:[],inc:0,goals:[],name:"",strat:"bo"};
 try{const t=localStorage.getItem(K);if(t){const p=JSON.parse(t);if(p&&Array.isArray(p.debts))S=Object.assign(S,p)}}catch(e){}
 S.rem=S.rem||[];
+// Segurança: confere e limpa os dados antes de usar (backup colado, arquivo, Drive ou app Android).
+// Números viram números, datas no formato certo, ids só com letras e números, textos sem caracteres de controle.
+function limpa(r){
+ if(!r||typeof r!=="object"||Array.isArray(r))return r;
+ const A=a=>Array.isArray(a)?a.filter(x=>x&&typeof x==="object"&&!Array.isArray(x)):[],
+  N=(v,lo,hi)=>{v=Number(v);if(!isFinite(v))v=0;if(lo!=null&&v<lo)v=lo;if(hi!=null&&v>hi)v=hi;return v},
+  T=(v,n)=>String(v==null?"":v).replace(/[\u0000-\u001f\u007f]/g," ").slice(0,n),
+  hj=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")},
+  D=v=>typeof v==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(v)?v:hj(),
+  M=v=>typeof v==="string"&&/^\d{4}-\d{2}$/.test(v),
+  I=v=>{v=(typeof v==="string"||typeof v==="number")?String(v):"";return /^[A-Za-z0-9_-]{1,40}$/.test(v)?v:Date.now().toString(36)+Math.random().toString(36).slice(2,8)},
+  has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k),
+  BIG=1e10;
+ ["__proto__","constructor","prototype"].forEach(k=>{if(has(r,k))delete r[k]});
+ r.debts=A(r.debts);r.exp=A(r.exp);r.fix=A(r.fix);r.goals=A(r.goals);r.rem=A(r.rem);
+ r.inc=N(r.inc,0,BIG);r.name=T(r.name,60);if(r.strat!=="av")r.strat="bo";if(has(r,"at"))r.at=N(r.at,0);
+ r.debts.forEach(d=>{d.id=I(d.id);d.name=T(d.name,100);d.bal=N(d.bal,0,BIG);if(has(d,"orig"))d.orig=N(d.orig,0,BIG);
+  d.rate=N(d.rate,0,1000);d.min=N(d.min,0,BIG);d.day=Math.round(N(d.day,0,31));if(has(d,"created"))d.created=N(d.created,0);
+  d.hist=A(d.hist);d.hist.forEach(h=>{h.t=N(h.t,0);h.v=N(h.v,-BIG,BIG)})});
+ r.exp.forEach(e=>{e.id=I(e.id);e.name=T(e.name,100);e.v=N(e.v,-BIG,BIG);e.cat=T(e.cat,40);e.pay=T(e.pay,30);
+  if(has(e,"n"))e.n=Math.round(N(e.n,1,360));e.date=D(e.date);["pi","pn"].forEach(k=>{if(has(e,k))e[k]=Math.round(N(e[k],0,360))})});
+ r.fix.forEach(f=>{f.id=I(f.id);f.name=T(f.name,100);f.v=N(f.v,-BIG,BIG);f.day=Math.round(N(f.day,0,31));
+  if(has(f,"since")&&!M(f.since))delete f.since;if(has(f,"once"))f.once=!!f.once;
+  if(has(f,"paid")){const o={};if(f.paid&&typeof f.paid==="object")Object.keys(f.paid).forEach(k=>{const x=f.paid[k];if(M(k)&&x)o[k]={pay:T(x.pay,30),date:D(x.date)}});f.paid=o}
+  if(has(f,"vm")){const o={};if(f.vm&&typeof f.vm==="object")Object.keys(f.vm).forEach(k=>{if(M(k)&&f.vm[k]!=null)o[k]=N(f.vm[k],-BIG,BIG)});f.vm=o}
+  if(has(f,"vs"))f.vs=A(f.vs).filter(x=>M(x.from)).map(x=>({from:x.from,v:N(x.v,-BIG,BIG)}))});
+ r.goals.forEach(g=>{g.id=I(g.id);g.name=T(g.name,100);g.target=N(g.target,0,BIG);g.saved=N(g.saved,-BIG,BIG)});
+ r.rem.forEach(x=>{x.id=I(x.id);x.text=T(x.text,200);x.date=D(x.date);x.done=!!x.done});
+ return r}
+try{limpa(S)}catch(e){}
+if(window.top!==window.self)document.documentElement.innerHTML="";
 let dbDoc=null,dbT=null;
-const save=()=>{S.at=Date.now();try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+const save=()=>{try{limpa(S)}catch(e){}S.at=Date.now();try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
  if(dbDoc){clearTimeout(dbT);dbT=setTimeout(()=>{dbDoc.set({json:JSON.stringify(S),at:S.at}).then(()=>sync("Salvo na sua conta ✓")).catch(()=>sync("Não salvou na conta; ficou neste aparelho"))},800)}};
 const $=id=>document.getElementById(id);
 const brl=n=>n.toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
@@ -597,8 +651,8 @@ $("useLeft").onclick=()=>{$("bud").value=Math.max(0,Math.round(calc().left*100)/
 $("rs").onclick=e=>{if(sure(e.currentTarget,"Toque de novo para apagar tudo")){S={debts:[],exp:[],fix:[],inc:0,goals:[],rem:[],name:"",strat:"bo"};$("inc").value="";$("nm").value="";save();render()}};
 $("bk").onclick=()=>{$("bkT").value=JSON.stringify(S);$("bkW").hidden=false;$("bkT").focus();$("bkT").select()};
 $("bkC").onclick=async e=>{const b=e.currentTarget;try{await navigator.clipboard.writeText($("bkT").value);b.textContent="Copiado ✓"}catch(x){$("bkT").select();b.textContent="Selecionei o texto: copie manualmente"}setTimeout(()=>b.textContent="Copiar backup",3000)};
-$("imF").addEventListener("change",async e=>{const f=e.target.files&&e.target.files[0];if(!f)return;try{$("imT").value=await f.text();$("imO").innerHTML='<div class="ok">Arquivo carregado ('+esc(f.name)+'). Agora toque em Importar backup.</div>'}catch(x){$("imO").innerHTML='<div class="bad">Não consegui ler esse arquivo.</div>'}e.target.value=""});
-$("imB").onclick=e=>{const o=$("imO");let r=null;try{let t=$("imT").value.trim();const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i>=0&&j>i)t=t.slice(i,j+1);t=t.replace(/&quot;/g,'"').replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&");r=JSON.parse(t)}catch(x){}
+$("imF").addEventListener("change",async e=>{const f=e.target.files&&e.target.files[0];if(!f)return;if(f.size>5e6||!/\.(json|txt)$/i.test(f.name||"")&&!/^(application\/json|text\/plain)$/.test(f.type||"")){$("imO").innerHTML='<div class="bad">Escolha o arquivo de backup (.json ou .txt, até 5 MB).</div>';e.target.value="";return}try{$("imT").value=await f.text();$("imO").innerHTML='<div class="ok">Arquivo carregado ('+esc(f.name)+'). Agora toque em Importar backup.</div>'}catch(x){$("imO").innerHTML='<div class="bad">Não consegui ler esse arquivo.</div>'}e.target.value=""});
+$("imB").onclick=e=>{const o=$("imO");let r=null;if($("imT").value.length>5e6){o.innerHTML='<div class="bad">Esse texto é grande demais para ser um backup.</div>';return}try{let t=$("imT").value.trim();const i=t.indexOf("{"),j=t.lastIndexOf("}");if(i>=0&&j>i)t=t.slice(i,j+1);t=t.replace(/&quot;/g,'"').replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&");r=JSON.parse(t)}catch(x){}
  if(!r||!Array.isArray(r.debts)){o.innerHTML='<div class="bad">Não reconheci esse backup. Confira se copiou o texto inteiro.</div>';return}
  if(!sure(e.currentTarget,"Toque de novo para substituir tudo"))return;
  S=Object.assign({debts:[],exp:[],fix:[],inc:0,goals:[],rem:[],name:"",strat:"bo"},r);S.rem=S.rem||[];$("inc").value=S.inc||"";$("nm").value=S.name||"";$("imT").value="";save();render();
@@ -690,7 +744,7 @@ gkSt();
 // ---------- Backup automático no Google Drive ----------
 const DU="drive.url",DL="drive.last",DA="drive.at",DS="drive.senha",dSet=(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}};
 let dvBusy=false;
-const dvErros={senha:"A senha do backup está errada ou faltando. Confira a senha aqui e no código do script.",sem_senha:"O script do Drive ainda não tem senha. Toque em Copiar código (já vai com a sua senha), cole no script.google.com e implante uma nova versão.",vazio:"O app está sem dados, então não gravei por cima do backup bom que está no Drive.",dados:"O backup não chegou inteiro. Tente de novo."};
+const dvErros={senha:"A senha do backup está errada ou faltando. Confira a senha aqui e no código do script.",sem_senha:"O script do Drive ainda não tem senha. Toque em Copiar código (já vai com a sua senha), cole no script.google.com e implante uma nova versão.",vazio:"O app está sem dados, então não gravei por cima do backup bom que está no Drive.",dados:"O backup não chegou inteiro. Tente de novo.",bloqueado:"O script do Drive recebeu muitas senhas erradas e está bloqueado por 15 minutos. Se não foi você, troque a senha do backup.",grande:"O backup ficou grande demais para o Drive (mais de 5 MB)."};
 const dvVazio=r=>{r=r||{};const n=a=>Array.isArray(a)&&a.length>0;return!n(r.exp)&&!n(r.debts)&&!n(r.fix)&&!n(r.goals)&&!n(r.rem)&&!(+r.inc)};
 async function dvCall(a,extra){const u=gGet(DU);if(!u){const e=new Error("Configure o endereço primeiro");e.code="cfg";throw e}
  if(!navigator.onLine){const e=new Error("Sem internet agora");e.code="offline";throw e}
