@@ -131,13 +131,14 @@ textarea{width:100%;padding:11px;border:1px solid var(--ln);border-radius:12px;b
       <div class="w"><label>O que foi?<input id="en" required placeholder="Ex.: Uber para a empresa"></label></div>
       <label>Valor total (R$)<input id="ev" type="number" step="0.01" min="0.01" required></label>
       <label>Data<input id="ed" type="date" required></label>
-      <label>Categoria<select id="ec"><option>Transporte</option><option>Alimentação</option><option>Moradia</option><option>Saúde</option><option>Lazer</option><option>Outros</option></select></label>
+      <label>Categoria<select id="ec"><option>Transporte</option><option>Alimentação</option><option>Moradia</option><option>Saúde</option><option>Lazer</option><option>Outros</option><option value="__nova">＋ Nova categoria…</option></select></label>
       <label>Forma de pagamento<select id="ep"><option>Pix</option><option>Débito</option><option>Crédito</option><option>Dinheiro</option></select></label>
       <label id="pw" class="w" hidden>Parcelas<select id="epn"><option value="1">À vista (1x)</option><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option><option value="5">5x</option><option value="6">6x</option><option value="7">7x</option><option value="8">8x</option><option value="9">9x</option><option value="10">10x</option><option value="11">11x</option><option value="12">12x</option></select></label>
       <label id="pcw" class="w" hidden>Cartão<select id="epc"></select></label>
       <div class="mt w" id="pinfo" hidden></div>
       <div class="w" id="linfo" hidden aria-live="polite"></div>
-      <div class="w"><button type="submit" id="eb">Anotar gasto</button> <button type="button" class="s" id="ecan" hidden>Cancelar edição</button></div></form></div>
+      <div class="w"><button type="submit" id="eb">Anotar gasto</button> <button type="button" class="s" id="ecan" hidden>Cancelar edição</button></div></form>
+    <details id="catD" style="margin-top:10px"><summary>🏷️ Suas categorias</summary><div id="gCat" style="margin-top:6px"></div></details></div>
   <div class="card" data-sec="c" id="fatC" tabindex="-1"><h2>💳 Fatura do cartão</h2><div id="gFat"></div></div>
   <div class="card" data-sec="l" id="limC" tabindex="-1"><h2>🚦 Limite por categoria</h2><div id="gLim"></div></div>
   <div class="card" data-sec="l"><h2>🧠 Análise inteligente</h2>
@@ -332,7 +333,9 @@ try{const t=localStorage.getItem(K);if(t){const p=JSON.parse(t);if(p&&Array.isAr
 S.rem=S.rem||[];
 // Segurança: confere e limpa os dados antes de usar (backup colado, arquivo, Drive ou app Android).
 // Números viram números, datas no formato certo, ids só com letras e números, textos sem caracteres de controle.
-const CATS=["Transporte","Alimentação","Moradia","Saúde","Lazer","Outros"];
+// Categorias de gasto. Sem a lista "cats" nos dados, valem as seis de sempre. "Outros" sempre existe e fica por último.
+const DEF_CATS=[{n:"Transporte",c:"#ec4899"},{n:"Alimentação",c:"#f59e0b"},{n:"Moradia",c:"#8b5cf6"},{n:"Saúde",c:"#ef4444"},{n:"Lazer",c:"#14b8a6"},{n:"Outros",c:"#94a3b8"}];
+const CAT_MAX=30,CAT_NOME=30;
 function limpa(r){
  if(!r||typeof r!=="object"||Array.isArray(r))return r;
  const A=a=>Array.isArray(a)?a.filter(x=>x&&typeof x==="object"&&!Array.isArray(x)):[],
@@ -367,8 +370,19 @@ function limpa(r){
    if(c.pg&&typeof c.pg==="object"&&!Array.isArray(c.pg))Object.keys(c.pg).forEach(k=>{if(M(k)&&c.pg[k])o.pg[k]=D(c.pg[k])});return o})
    .filter(c=>c.fech>=1&&c.venc>=1&&!vis[c.id]&&(vis[c.id]=1))}
  if(has(r,"cardPad")&&!(r.cards||[]).some(c=>c.id===r.cardPad))delete r.cardPad;
- // Limites por categoria: quanto ela quer gastar no máximo por mês em cada categoria. Só as categorias do app e valores acima de zero.
- if(has(r,"lim")){const o={},l=r.lim;if(l&&typeof l==="object"&&!Array.isArray(l))CATS.forEach(k=>{if(has(l,k)){const v=Math.round(N(l[k],0,BIG)*100)/100;if(v>0)o[k]=v}});r.lim=o}
+ // Categorias dela: nome (até 30 letras, sem repetir) e cor (#rrggbb). "Contas fixas" é reservado. "Outros" sempre existe.
+ if(has(r,"cats")){const vis=Object.create(null);
+  const l=A(r.cats).map(c=>({n:T(c.n,CAT_NOME).replace(/\s+/g," ").trim(),c:typeof c.c==="string"&&/^#[0-9a-fA-F]{6}$/.test(c.c)?c.c:"#94a3b8"}))
+   .filter(c=>{const k=c.n.toLowerCase();if(!c.n||k==="contas fixas"||vis[k])return false;vis[k]=1;return true}).slice(0,CAT_MAX);
+  const io=l.findIndex(c=>c.n==="Outros");if(io<0){if(vis.outros){const j=l.findIndex(c=>c.n.toLowerCase()==="outros");l[j].n="Outros"}else{if(l.length>=CAT_MAX)l.pop();l.push({n:"Outros",c:"#94a3b8"})}}
+  r.cats=l}
+ const RC=(r.cats||DEF_CATS).map(c=>c.n);
+ // Nome antigo -> nome novo (categoria renomeada ou apagada). Gasto que chega com o nome antigo (backup antigo, Carteira do Android) vai para o nome novo.
+ if(has(r,"catRen")){const o={},m=r.catRen;
+  if(m&&typeof m==="object"&&!Array.isArray(m))Object.keys(m).forEach(k=>{const a=T(k,40),b=T(m[k],CAT_NOME);if(a&&!["__proto__","constructor","prototype"].includes(a)&&!RC.includes(a)&&RC.includes(b))o[a]=b});
+  r.catRen=o;r.exp.forEach(e=>{if(has(o,e.cat))e.cat=o[e.cat]})}
+ // Limites por categoria: quanto ela quer gastar no máximo por mês em cada categoria. Só as categorias dela e valores acima de zero.
+ if(has(r,"lim")){const o={},l=r.lim;if(l&&typeof l==="object"&&!Array.isArray(l))RC.forEach(k=>{if(has(l,k)){const v=Math.round(N(l[k],0,BIG)*100)/100;if(v>0)o[k]=v}});r.lim=o}
  // Entradas do mês. Dados antigos: a renda fixa vira a entrada "Salário", todo mês.
  if(!Array.isArray(r.ent)){if(r.inc>0){r.ent=[{id:"salario",name:"Salário",v:r.inc,cat:"Salário",rec:true,day:0}];window.__mvfMig=1}else r.ent=[]}
  r.ent=A(r.ent);
@@ -399,6 +413,8 @@ function daysTo(day){const n=new Date(),t=new Date(n.getFullYear(),n.getMonth(),
  if(d<t)d=new Date(t.getFullYear(),t.getMonth()+1,Math.min(day,new Date(t.getFullYear(),t.getMonth()+2,0).getDate()));
  return Math.round((d-t)/864e5)}
 const COL={"Transporte":"#ec4899","Alimentação":"#f59e0b","Moradia":"#8b5cf6","Saúde":"#ef4444","Lazer":"#14b8a6","Outros":"#94a3b8","Contas fixas":"#6d28a8"};
+const CL=()=>(S.cats&&S.cats.length?S.cats:DEF_CATS).map(c=>c.n);
+function cor(k){const c=(S.cats&&S.cats.length?S.cats:DEF_CATS).find(x=>x.n===k);return c?c.c:(COL[k]||"#94a3b8")}
 const mini=(c,t,v,s)=>'<div class="mini '+c+'">'+t+'<b>'+v+'</b>'+s+'</div>';
 const empty=t=>'<div class="empty">'+t+'</div>';
 const addD=k=>{const d=new Date();d.setDate(d.getDate()+k);return d};
@@ -507,21 +523,56 @@ const LIM=()=>S.lim||{};
 const r2=v=>Math.round(v*100)/100;
 const limPct=(g,l)=>Math.round(g/l*100);
 function limTag(g,l){return g>l?'<span class="tg r">Passou '+brl(r2(g-l))+'</span>':g>=l?'<span class="tg r">Chegou no limite</span>':g>=l*LIM_AVISO?'<span class="tg">Perto do limite</span>':'<span class="tg g">Tranquilo</span>'}
-function limHtml(){const cm=cats(ymOf(0)),L=LIM(),com=CATS.filter(k=>L[k]),sem=CATS.filter(k=>!L[k]);
+function limHtml(){const cm=cats(ymOf(0)),L=LIM(),com=CL().filter(k=>L[k]),sem=CL().filter(k=>!L[k]);
  let o=com.length?"":'<p class="mt" style="margin-top:0">Escolha quanto quer gastar no máximo por mês em uma categoria. O app avisa quando você chegar a 80% do limite.</p>';
- o+=com.map(k=>{const ix=CATS.indexOf(k),g=r2(cm[k]||0),l=L[k],p=Math.min(100,limPct(g,l));
-  let h='<div class="it" style="display:block"><div class="row"><span><i class="dot" style="background:'+COL[k]+'"></i><b>'+esc(k)+'</b></span>'+limTag(g,l)+'</div>'+
+ o+=com.map(k=>{const ix=CL().indexOf(k),g=r2(cm[k]||0),l=L[k],p=Math.min(100,limPct(g,l));
+  let h='<div class="it" style="display:block"><div class="row"><span><i class="dot" style="background:'+cor(k)+'"></i><b>'+esc(k)+'</b></span>'+limTag(g,l)+'</div>'+
    '<div class="bar" style="margin:6px 0 2px"><i style="width:'+p+'%;background:'+(g>=l?"var(--rd)":g>=l*LIM_AVISO?"#facc15":"var(--gn)")+'"></i></div>'+
    '<div class="row mt"><span>'+brl(g)+' de '+brl(l)+' ('+limPct(g,l)+'%)</span>'+(limEd===k?'<span>'+(g<l?"Ainda dá "+brl(r2(l-g)):"")+'</span>':'<button class="s" data-le="'+ix+'" style="padding:4px 10px;font-size:12px">✏️ Mudar</button>')+'</div>';
   if(limEd===k)h+='<div class="pay"><input type="number" step="0.01" min="0.01" id="lv'+ix+'" value="'+l+'" aria-label="Limite por mês para '+esc(k)+'"><button data-ls="'+ix+'">Salvar</button><button class="x" data-lr="'+ix+'">Tirar limite</button><button class="s" data-lc="1">Cancelar</button></div>';
   else if(g<l)h+='<div class="mt">Ainda dá '+brl(r2(l-g))+' neste mês</div>';
   return h+'</div>'}).join("");
- if(sem.length){const f='<div class="pay"><select id="lcat" aria-label="Categoria" style="width:auto;margin:0">'+sem.map(k=>'<option value="'+CATS.indexOf(k)+'">'+esc(k)+'</option>').join("")+'</select><input type="number" step="0.01" min="0.01" id="lnew" placeholder="Limite por mês (R$)" aria-label="Limite por mês"><button data-ln="1">Definir</button></div>';
+ if(sem.length){const f='<div class="pay"><select id="lcat" aria-label="Categoria" style="width:auto;margin:0">'+sem.map(k=>'<option value="'+CL().indexOf(k)+'">'+esc(k)+'</option>').join("")+'</select><input type="number" step="0.01" min="0.01" id="lnew" placeholder="Limite por mês (R$)" aria-label="Limite por mês"><button data-ln="1">Definir</button></div>';
   o+=com.length?'<details style="margin-top:8px"><summary>＋ Limite para outra categoria</summary>'+f+'</details>':f}
  return o}
+// SUAS CATEGORIAS
+// Ela cria, renomeia e apaga categorias. Renomear leva junto os gastos e o limite. Apagar manda os gastos para "Outros" e tira o limite.
+// "Outros" não muda. O mapa catRen guarda o nome antigo para que gastos que chegam depois com ele (Carteira do Android) vão para o novo.
+const CAT_PAL=["#0ea5e9","#22c55e","#e11d48","#a855f7","#f97316","#84cc16","#06b6d4","#d946ef","#eab308","#3b82f6","#10b981","#f43f5e","#64748b","#c2410c"];
+let catEd=null,catMsg="",catDoSel=false;
+function catLista(){if(!S.cats||!S.cats.length)S.cats=DEF_CATS.map(c=>({n:c.n,c:c.c}));return S.cats}
+function catNomeOk(nome,menos){nome=String(nome||"").replace(/[\u0000-\u001f\u007f]/g," ").replace(/\s+/g," ").trim();
+ if(!nome)return{e:"Escreva o nome da categoria."};if(nome.length>CAT_NOME)return{e:"Use até "+CAT_NOME+" letras no nome."};
+ if(nome.toLowerCase()==="contas fixas")return{e:"Esse nome já é usado pelas contas fixas. Escolha outro."};
+ if(CL().some(k=>k!==menos&&k.toLowerCase()===nome.toLowerCase()))return{e:"Você já tem a categoria "+nome+"."};return{n:nome}}
+function catCria(nome){const r=catNomeOk(nome);if(r.e)return r;const l=catLista();if(l.length>=CAT_MAX)return{e:"Você já tem "+CAT_MAX+" categorias, o máximo."};
+ const us=l.map(c=>c.c.toLowerCase()),c=CAT_PAL.find(x=>!us.includes(x))||CAT_PAL[l.length%CAT_PAL.length];
+ l.splice(Math.max(0,l.findIndex(x=>x.n==="Outros")),0,{n:r.n,c});if(S.catRen)delete S.catRen[r.n];save();return r}
+function catRenomeia(velho,novo){if(velho==="Outros")return{e:"Outros não muda de nome."};const r=catNomeOk(novo,velho);if(r.e)return r;
+ const l=catLista(),c=l.find(x=>x.n===velho);if(!c)return{e:"Não achei essa categoria."};if(r.n===velho)return r;
+ c.n=r.n;S.exp.forEach(e=>{if(e.cat===velho)e.cat=r.n});
+ if(S.lim&&Object.prototype.hasOwnProperty.call(S.lim,velho)){S.lim[r.n]=S.lim[velho];delete S.lim[velho]}
+ const m=S.catRen=S.catRen||{};Object.keys(m).forEach(k=>{if(m[k]===velho)m[k]=r.n});m[velho]=r.n;delete m[r.n];
+ if(limEd===velho)limEd=r.n;save();return r}
+function catApaga(nome){if(nome==="Outros")return{e:"Outros não pode ser apagada."};const l=catLista(),i=l.findIndex(x=>x.n===nome);if(i<0)return{e:"Não achei essa categoria."};
+ let n=0;S.exp.forEach(e=>{if(e.cat===nome){e.cat="Outros";n++}});if(S.lim)delete S.lim[nome];l.splice(i,1);
+ const m=S.catRen=S.catRen||{};Object.keys(m).forEach(k=>{if(m[k]===nome)m[k]="Outros"});m[nome]="Outros";
+ if(limEd===nome)limEd=null;save();return{n}}
+function catHtml(){const l=CL(),q={};S.exp.forEach(e=>q[e.cat]=(q[e.cat]||0)+1);
+ let o=l.map((k,i)=>{const t=q[k]||0,tq='<span class="mt"> · '+(t?t+(t===1?" gasto":" gastos"):"sem gastos")+'</span>';
+  if(catEd===k)return'<div class="it" style="display:block"><div><i class="dot" style="background:'+cor(k)+'"></i><b>'+esc(k)+'</b>'+tq+'</div><div class="pay"><input id="kren" maxlength="'+CAT_NOME+'" value="'+esc(k)+'" aria-label="Novo nome para '+esc(k)+'"><button data-ksv="'+i+'">Salvar</button><button class="s" data-kca="1">Cancelar</button></div>'+(t?'<div class="mt">Os gastos e o limite vão junto para o nome novo.</div>':"")+'</div>';
+  return'<div class="it"><span><i class="dot" style="background:'+cor(k)+'"></i>'+esc(k)+tq+'</span>'+(k==="Outros"?'<span class="mt">fixa</span>':'<span><button class="s" data-kre="'+i+'" style="padding:4px 10px;font-size:12px">✏️ Renomear</button><button class="x" data-kdx="'+i+'" aria-label="Apagar a categoria '+esc(k)+'">×</button></span>')+'</div>'}).join("");
+ o+='<div class="pay"><input id="knew" maxlength="'+CAT_NOME+'" placeholder="Nova categoria (ex.: Pets)" aria-label="Nome da nova categoria"><button data-knw="1">Criar</button></div>';
+ if(catMsg)o+='<div class="mt" role="status" style="margin-top:6px">'+esc(catMsg)+'</div>';
+ return o+'<p class="mt" style="margin-bottom:0">Ao apagar uma categoria, os gastos dela vão para Outros e o limite dela sai.</p>'}
+// Lista do campo Categoria em Anotar gasto: as categorias dela e, no fim, "Nova categoria…".
+let ecAnt="";
+function ecOpts(){const s=$("ec"),v=s.value,l=CL(),h=l.map(k=>'<option value="'+esc(k)+'">'+esc(k)+'</option>').join("")+'<option value="__nova">＋ Nova categoria…</option>';
+ if(s.dataset.h!==h){s.innerHTML=h;s.dataset.h=h}
+ const m=S.catRen||{},w=l.includes(v)?v:Object.prototype.hasOwnProperty.call(m,v)?m[v]:l.includes(ecAnt)?ecAnt:l[0];s.value=w;ecAnt=w}
 // Aviso na tela inicial: categorias que chegaram a 80% do limite ou passaram dele.
 function limAviso(){const cm=cats(ymOf(0)),L=LIM();
- return CATS.filter(k=>L[k]&&(cm[k]||0)>=L[k]*LIM_AVISO).map(k=>{const g=r2(cm[k]||0),l=L[k];
+ return CL().filter(k=>L[k]&&(cm[k]||0)>=L[k]*LIM_AVISO).map(k=>{const g=r2(cm[k]||0),l=L[k];
   return'<div class="it"><span>'+(g>=l?"🚨":"⚠️")+' <b>'+esc(k)+'</b><br><span class="mt">'+brl(g)+' de '+brl(l)+' ('+limPct(g,l)+'%)</span></span><span>'+limTag(g,l)+' <button class="s" data-go="gastos" data-f="limC">Ver</button></span></div>'}).join("")}
 // Aviso no formulário: quanto a categoria fica no mês com o gasto que está sendo anotado.
 function limInfo(){const el=$("linfo"),k=$("ec").value,l=LIM()[k],v=parseFloat($("ev").value);
@@ -632,8 +683,8 @@ function render(){
  const rows=Object.entries(cm).map(([n,v])=>({n,v}));if(c.ft)rows.push({n:"Contas fixas",v:c.ft});rows.sort((a,b)=>b.v-a.v);
  const tot=rows.reduce((a,r)=>a+r.v,0);
  if(!tot){$("hCat").innerHTML=empty("Anote gastos para ver o gráfico por categoria.")}
- else{let acc=0;const seg=rows.map(r=>{const a=acc/tot*100;acc+=r.v;return COL[r.n]+" "+a+"% "+(acc/tot*100)+"%"}).join(",");
-  $("hCat").innerHTML='<div class="donut"><div class="dn" style="background:conic-gradient('+seg+')"><div>'+brl(tot)+'<br><span class="mt">no mês</span></div></div><div class="lg2">'+rows.map(r=>'<div><span><i class="dot" style="background:'+COL[r.n]+'"></i>'+esc(r.n)+'</span><b>'+(r.v/tot*100).toFixed(1).replace(".",",")+'%</b></div>').join("")+'</div></div>'}
+ else{let acc=0;const seg=rows.map(r=>{const a=acc/tot*100;acc+=r.v;return cor(r.n)+" "+a+"% "+(acc/tot*100)+"%"}).join(",");
+  $("hCat").innerHTML='<div class="donut"><div class="dn" style="background:conic-gradient('+seg+')"><div>'+brl(tot)+'<br><span class="mt">no mês</span></div></div><div class="lg2">'+rows.map(r=>'<div><span><i class="dot" style="background:'+cor(r.n)+'"></i>'+esc(r.n)+'</span><b>'+(r.v/tot*100).toFixed(1).replace(".",",")+'%</b></div>').join("")+'</div></div>'}
  $("hCat").innerHTML+=limAviso()+(tot&&!Object.keys(LIM()).length?'<div class="pay"><button class="s" data-go="gastos" data-f="limC" style="padding:4px 10px;font-size:12px">🚦 Definir limite por categoria</button></div>':"");
  $("hGoal").innerHTML=S.goals.length?goalCard(S.goals[0]):empty("Crie uma meta na aba Metas, como um fone de ouvido ou uma viagem.");
  const rem=reminders(c);$("hRem").innerHTML=rem;$("mRem").innerHTML=rem;
@@ -643,12 +694,13 @@ function render(){
  $("gEnt").innerHTML=entHtml();
  $("gFat").innerHTML=fatHtml();cardOpts();
  $("gLim").innerHTML=limHtml();
+ ecOpts();$("gCat").innerHTML=catHtml();
  let wh="";
  if(!tot)wh=empty("Anote gastos para ver para onde o dinheiro está indo.");
  else{wh='<div class="mt">Maior gasto do mês: <b>'+esc(rows[0].n)+'</b> ('+Math.round(rows[0].v/tot*100)+'% de '+brl(tot)+')</div>';
   wh+=rows.map(r=>{const p=Math.round(r.v/tot*100),pv=cp[r.n]||0;let d="";
    if(r.n!=="Contas fixas"){if(pv>0){const x=Math.round((r.v/pv-1)*100);d=x>0?'<span style="color:var(--rd)">▲ '+x+'% vs mês passado</span>':x<0?'<span style="color:var(--gn)">▼ '+(-x)+'% vs mês passado</span>':"igual ao mês passado"}else d="sem gasto no mês passado"}
-   return '<div style="margin-top:10px"><div class="row"><span>'+esc(r.n)+'</span><b>'+brl(r.v)+'</b></div><div class="bar" style="margin:3px 0"><i style="width:'+p+'%;background:'+COL[r.n]+'"></i></div><div class="mt">'+p+'% do total'+(d?" · "+d:"")+'</div></div>'}).join("");
+   return '<div style="margin-top:10px"><div class="row"><span>'+esc(r.n)+'</span><b>'+brl(r.v)+'</b></div><div class="bar" style="margin:3px 0"><i style="width:'+p+'%;background:'+cor(r.n)+'"></i></div><div class="mt">'+p+'% do total'+(d?" · "+d:"")+'</div></div>'}).join("");
   const al=rows.filter(r=>r.n!=="Contas fixas"&&cp[r.n]>0&&r.v>cp[r.n]*1.3&&r.v-cp[r.n]>20).map(r=>esc(r.n));
   if(al.length)wh+='<div class="bad">Atenção: '+al.join(", ")+' subiu mais de 30% em relação ao mês passado.</div>'}
  $("gWh").innerHTML=wh;
@@ -738,7 +790,7 @@ function analise(){
  const bar=(k,v,t,c)=>{const p=Math.round(v/t*100);return '<div style="margin-top:8px"><div class="row"><span><i class="dot" style="background:'+c+'"></i>'+esc(k)+'</span><b>'+brl(v)+' · '+p+'%</b></div><div class="bar" style="margin:3px 0"><i style="width:'+p+'%;background:'+c+'"></i></div></div>'};
  let h='<div class="g3" style="margin-bottom:10px">'+mini("m1","Total",brl(tot),all.length+" lançamentos")+mini("m2","Ticket médio",brl(tot/all.length),"por lançamento")+mini("m3","Mais usado",esc(byP[0][0]),Math.round(byP[0][1]/tot*100)+"% do total")+'</div>';
  h+='<b>Por forma de pagamento</b>'+byP.map(([k,v])=>bar(k,v,tot,PC[k]||"#94a3b8")).join("");
- h+='<div style="margin-top:14px"><b>Em que você gasta'+(fl?" no "+esc(fl):"")+'</b></div>'+(byC.length?byC.map(([k,v])=>bar(k,v,st,COL[k]||"#6d28a8")).join(""):empty("Nenhum gasto com "+esc(fl)+" neste período."));
+ h+='<div style="margin-top:14px"><b>Em que você gasta'+(fl?" no "+esc(fl):"")+'</b></div>'+(byC.length?byC.map(([k,v])=>bar(k,v,st,cor(k))).join(""):empty("Nenhum gasto com "+esc(fl)+" neste período."));
  const I=[],fd=d=>d.split("-").reverse().slice(0,2).join("/");
  I.push("🏆 Seu maior gasto é <b>"+esc(byCat[0][0])+"</b>: "+Math.round(byCat[0][1]/tot*100)+"% do total ("+brl(byCat[0][1])+").");
  I.push("💳 Você paga mais no <b>"+esc(byP[0][0])+"</b> ("+Math.round(byP[0][1]/tot*100)+"%).");
@@ -788,7 +840,7 @@ document.addEventListener("click",e=>{
  if(D.q){$("cq").value=D.q;$("cb").click()}
  if(D.rd){const r=S.rem.find(z=>z.id===D.rd);if(r){r.done=!r.done;save();render()}}
  if(D.rx){S.rem=S.rem.filter(z=>z.id!==D.rx);save();render()}
- if(D.ed){const x=S.exp.find(z=>z.id===D.ed);if(x){gSec("a");editId=x.id;$("en").value=x.name;$("ev").value=x.v;$("ec").value=x.cat;$("ep").value=x.pay||"Pix";$("epn").value=String(x.n||1);{const c=cardOf(x);if(c)$("epc").value=c.id}pwUpd();$("ed").value=x.date;$("eb").textContent="Salvar alterações";$("ecan").hidden=false;$("fe").scrollIntoView({behavior:"smooth"});$("en").focus()}}
+ if(D.ed){const x=S.exp.find(z=>z.id===D.ed);if(x){gSec("a");editId=x.id;$("en").value=x.name;$("ev").value=x.v;$("ec").value=CL().includes(x.cat)?x.cat:"Outros";ecAnt=$("ec").value;$("ep").value=x.pay||"Pix";$("epn").value=String(x.n||1);{const c=cardOf(x);if(c)$("epc").value=c.id}pwUpd();$("ed").value=x.date;$("eb").textContent="Salvar alterações";$("ecan").hidden=false;$("fe").scrollIntoView({behavior:"smooth"});$("en").focus()}}
  if(D.de&&(()=>{const x=S.exp.find(z=>z.id===D.de);return !(x&&x.n>1)||sure(d,"Excluir compra toda?")})()){if(editId===D.de){stopEdit();$("en").value="";$("ev").value=""}S.exp=S.exp.filter(z=>z.id!==D.de);save();render()}
  if(D.fm){fxOff=Math.min(0,Math.max(-12,fxOff+parseInt(D.fm)));render()}
  if(D.fe){fxEd=D.fe;render();const i=$("fv2"+D.fe);if(i)i.focus()}
@@ -814,11 +866,20 @@ document.addEventListener("click",e=>{
  if(D.cx){cardEd=null;render()}
  if(D.cd){S.cardPad=D.cd;save();render()}
  if(D.cr&&sure(d,"Confirmar exclusão")){S.cards=CS().filter(z=>z.id!==D.cr);if(S.cardPad===D.cr)delete S.cardPad;if(fatSel===D.cr)fatSel=null;fatOff=0;save();render()}
- if(D.le){limEd=CATS[+D.le]||null;render();const i=$("lv"+D.le);if(i)i.focus()}
+ if(D.le){limEd=CL()[+D.le]||null;render();const i=$("lv"+D.le);if(i)i.focus()}
  if(D.lc){limEd=null;render()}
- if(D.ln){const k=CATS[+$("lcat").value],v=parseFloat($("lnew").value);if(k&&v>0){S.lim=Object.assign({},LIM(),{[k]:r2(v)});save();render();limInfo()}}
- if(D.ls){const k=CATS[+D.ls],v=parseFloat(($("lv"+D.ls)||{}).value);if(k&&v>0){S.lim=Object.assign({},LIM(),{[k]:r2(v)});limEd=null;save();render();limInfo()}}
- if(D.lr){const k=CATS[+D.lr];if(k&&S.lim){delete S.lim[k];limEd=null;save();render();limInfo()}}
+ if(D.kre){catEd=CL()[+D.kre]||null;catMsg="";render();const i=$("kren");if(i){i.focus();i.select()}}
+ if(D.kca){catEd=null;catMsg="";render()}
+ if(D.ksv){const k=CL()[+D.ksv],r=k?catRenomeia(k,($("kren")||{}).value):{e:"Não achei essa categoria."};
+  if(r.e){catMsg=r.e;render();const i=$("kren");if(i)i.focus()}else{catEd=null;catMsg=r.n===k?"":"Pronto: "+k+" agora se chama "+r.n+".";render()}}
+ if(D.kdx){const k=CL()[+D.kdx],t=S.exp.filter(e=>e.cat===k).length;
+  if(k&&sure(d,t?"Apagar? "+t+(t===1?" gasto vai":" gastos vão")+" para Outros":"Apagar mesmo?")){const r=catApaga(k);catEd=null;
+   catMsg=r.e||("Apaguei "+k+"."+(r.n?" "+(r.n===1?"O gasto dela foi":"Os "+r.n+" gastos dela foram")+" para Outros.":""));render()}}
+ if(D.knw){const r=catCria(($("knew")||{}).value);
+  if(r.e){catMsg=r.e;render();const i=$("knew");if(i)i.focus()}else{const sel=catDoSel;catDoSel=false;catMsg="Criei a categoria "+r.n+(sel?" e escolhi ela no gasto.":".");if(sel)ecAnt=r.n;render();if(sel){$("ec").value=r.n;ecAnt=r.n;limInfo()}}}
+ if(D.ln){const k=CL()[+$("lcat").value],v=parseFloat($("lnew").value);if(k&&v>0){S.lim=Object.assign({},LIM(),{[k]:r2(v)});save();render();limInfo()}}
+ if(D.ls){const k=CL()[+D.ls],v=parseFloat(($("lv"+D.ls)||{}).value);if(k&&v>0){S.lim=Object.assign({},LIM(),{[k]:r2(v)});limEd=null;save();render();limInfo()}}
+ if(D.lr){const k=CL()[+D.lr];if(k&&S.lim){delete S.lim[k];limEd=null;save();render();limInfo()}}
  if(D.gf){const v=parseFloat($("g"+D.gf).value);if(!(v>0))return;S.goals.find(z=>z.id===D.gf).saved+=v;save();render()}
 });
 $("f").addEventListener("submit",e=>{e.preventDefault();const v=parseFloat($("v").value);if(!(v>0))return;
@@ -830,12 +891,13 @@ $("gFat").addEventListener("submit",e=>{const F=e.target;if(F.id!=="fcd")return;
  if(x)Object.assign(x,{name:nm,fech:fe,venc:fv});else{const c={id:uid(),name:nm,fech:fe,venc:fv,pg:{}};S.cards=CS().concat(c);if(S.cards.length===1)S.cardPad=c.id;fatSel=c.id}
  cardEd=null;fatOff=0;save();render();pwUpd()});
 $("gLim").addEventListener("keydown",e=>{if(e.target.id==="lnew"&&e.key==="Enter"){e.preventDefault();document.querySelector("[data-ln]").click();return}const m=e.target.id&&e.target.id.match(/^lv(\d+)$/);if(m&&e.key==="Enter"){e.preventDefault();const b=document.querySelector('[data-ls="'+m[1]+'"]');if(b)b.click()}});
+$("gCat").addEventListener("keydown",e=>{if(e.key!=="Enter")return;const b=e.target.id==="knew"?document.querySelector("[data-knw]"):e.target.id==="kren"?document.querySelector("[data-ksv]"):null;if(b){e.preventDefault();b.click()}});
 $("gFat").addEventListener("toggle",e=>{if(e.target.id==="fatCfg")fatCfg=e.target.open},true);
 $("dLs").addEventListener("submit",e=>{const F=e.target,id=F.dataset.def;if(!id)return;e.preventDefault();const x=S.debts.find(z=>z.id===id);if(!x)return;
  const nm=F.n.value.trim();if(!nm)return;x.name=nm;const b=parseFloat(F.b.value);if(b>=0)x.bal=Math.round(b*100)/100;
  x.rate=parseFloat(F.j.value)||0;x.min=parseFloat(F.m.value)||0;x.day=Math.min(31,Math.max(0,parseInt(F.d.value)||0));dEd=null;save();render()});
 $("fe").addEventListener("submit",e=>{e.preventDefault();const v=parseFloat($("ev").value);if(!(v>0))return;
- const o={name:$("en").value.trim(),v,cat:$("ec").value,pay:$("ep").value,n:$("ep").value==="Crédito"?(parseInt($("epn").value)||1):1,date:$("ed").value||today()};
+ const o={name:$("en").value.trim(),v,cat:CL().includes($("ec").value)?$("ec").value:"Outros",pay:$("ep").value,n:$("ep").value==="Crédito"?(parseInt($("epn").value)||1):1,date:$("ed").value||today()};
  if(o.pay==="Crédito"&&CS().some(c=>c.id===$("epc").value))o.card=$("epc").value;
  if(editId){const x=S.exp.find(z=>z.id===editId);if(x){Object.assign(x,o);if(!o.card)delete x.card}}else S.exp.push(Object.assign({id:uid()},o));
  {const pd=cardPad();if(pd)$("epc").value=pd.id}
@@ -857,7 +919,7 @@ function pwUpd(){limInfo();const cr=$("ep").value==="Crédito";$("pw").hidden=!c
  if(ok){const ds=/^\d{4}-\d{2}-\d{2}$/.test($("ed").value)?$("ed").value:today(),k=fatDe(ds,c);
   t+=(n>1?"A 1ª parcela cai":"Cai")+" na fatura"+(CS().length>1?" do cartão "+c.name:"")+" que vence em "+ddmm(fatDatas(k,c).vence)+(n>1?" e a última na de "+mesAno(ymAdd(k,n-1))+".":".")}
  else t+="A primeira parcela entra neste mês.";$("pinfo").textContent=t}
-$("ec").addEventListener("change",limInfo);$("ep").addEventListener("change",pwUpd);$("ed").addEventListener("change",pwUpd);$("epc").addEventListener("change",pwUpd);$("epn").addEventListener("change",pwUpd);$("ev").addEventListener("input",pwUpd);
+$("ec").addEventListener("change",()=>{const s=$("ec");if(s.value==="__nova"){s.value=ecAnt||CL()[0];catDoSel=true;catMsg="";$("catD").open=true;const i=$("knew");if(i){i.scrollIntoView({block:"center"});i.focus()}}else ecAnt=s.value;limInfo()});$("ep").addEventListener("change",pwUpd);$("ed").addEventListener("change",pwUpd);$("epc").addEventListener("change",pwUpd);$("epn").addEventListener("change",pwUpd);$("ev").addEventListener("input",pwUpd);
 $("ecan").onclick=()=>{stopEdit();$("en").value="";$("ev").value=""};
 $("fr").addEventListener("submit",e=>{e.preventDefault();S.rem.push({id:uid(),text:$("rt").value.trim(),date:$("rdt").value,done:false});save();$("rt").value="";$("rdt").value=today();render()});
 $("nm").addEventListener("input",()=>{S.name=$("nm").value.trim();save();render()});
@@ -901,7 +963,7 @@ function ctx(){const c=calc(),m=ymOf(0);
   dividas:S.debts.filter(d=>d.bal>0).map(d=>({nome:d.name,saldo:d.bal,juros_mes_pct:d.rate,parcela_min:d.min,dia:d.day})),
   gastos_ultimos_60_dias:S.exp.filter(e=>e.date>=fmt(addD(-60))).map(e=>({nome:e.name,valor:e.v,categoria:e.cat,forma:e.pay,parcelas:e.n||1,data:e.date})),
   metas:S.goals.map(g=>({nome:g.name,meta:g.target,juntado:g.saved})),
-  limites_por_categoria:(()=>{const cm=cats(m),L=LIM();return CATS.filter(k=>L[k]).map(k=>({categoria:k,limite_mes:L[k],gasto_no_mes:r2(cm[k]||0)}))})(),
+  limites_por_categoria:(()=>{const cm=cats(m),L=LIM();return CL().filter(k=>L[k]).map(k=>({categoria:k,limite_mes:L[k],gasto_no_mes:r2(cm[k]||0)}))})(),
   cartoes_de_credito:CS().map(c=>({nome:c.name,fecha_dia:c.fech,vence_dia:c.venc,padrao:c===cardPad(),faturas:[0,1,2,3].map(i=>{const k=ymAdd(fatAtual(c),i);return{vence:fatDatas(k,c).vence,total:fatTot(k,c),paga:!!fatPaga(k,c)}})}))})}
 const aiErr=e=>'<div class="bad">'+(e&&e.code==="offline"?"Sem internet agora. A IA precisa de conexão; o resto do app funciona offline.":e&&e.code==="bad_key"?"A chave do Gemini não funcionou. Confira em Mais › IA (Google Gemini).":e&&e.code==="no_model"?"Modelo do Gemini não encontrado. Confira o nome do modelo em Mais › IA.":e&&e.code==="blocked"?"O Gemini não respondeu a essa pergunta. Tente escrever de outro jeito.":e&&e.code==="not_granted"?"A permissão foi negada. Toque de novo e permita.":e&&e.code==="rate_limited"?"Muitos pedidos seguidos. Espere um pouco.":e&&e.code==="timeout"?"O Google demorou demais para responder. Tente de novo.":e&&e.code==="net"?"Não consegui falar com o Google. Desligue bloqueador de anúncios/VPN e tente de novo.":"Não consegui agora. Tente de novo em instantes.")+(e&&e.message&&e.code!=="offline"?'<div class="mt" style="font-size:12px;margin-top:6px;word-break:break-word">Detalhe: '+esc(String(e.message).slice(0,300))+'</div>':"")+'</div>';
 const box=t=>'<div class="it" style="display:block;white-space:pre-wrap">'+esc(t)+'</div>';
@@ -911,9 +973,9 @@ $("cb").onclick=async()=>{const q=$("cq").value.trim();if(!q)return;const o=$("c
   o.innerHTML=box(r.text)}catch(e){o.innerHTML=aiErr(e)}};
 $("qb").onclick=async()=>{const q=$("qf").value.trim();if(!q)return;const o=$("qo");o.innerHTML='<div class="mt">Lendo…</div>';
  const s=await getSmp();if(!s){o.innerHTML='<div class="bad">Para usar a IA, cole sua chave grátis do Gemini em Mais › IA (Google Gemini).</div>';return}
- try{const r=await s.json("Extraia UM gasto da frase, em português. Hoje é "+today()+". Responda SOMENTE um JSON: {\"nome\": texto curto, \"valor\": número em reais, \"categoria\": Transporte ou Alimentação ou Moradia ou Saúde ou Lazer ou Outros, \"pagamento\": Pix ou Débito ou Crédito ou Dinheiro, \"data\": \"YYYY-MM-DD\"}. Se a forma de pagamento não for dita, use Pix. Se a data não for dita, use hoje. Se não houver gasto na frase, responda {\"erro\": true}. Frase: "+q,{cache:false});
+ try{const r=await s.json("Extraia UM gasto da frase, em português. Hoje é "+today()+". Responda SOMENTE um JSON: {\"nome\": texto curto, \"valor\": número em reais, \"categoria\": "+CL().join(" ou ")+", \"pagamento\": Pix ou Débito ou Crédito ou Dinheiro, \"data\": \"YYYY-MM-DD\"}. Se a forma de pagamento não for dita, use Pix. Se a data não for dita, use hoje. Se não houver gasto na frase, responda {\"erro\": true}. Frase: "+q,{cache:false});
   if(!r||r.erro||!(Number(r.valor)>0)){o.innerHTML='<div class="bad">Não achei um gasto nessa frase. Tente: gastei 35 no Uber, no Pix.</div>';return}
-  const cats=["Transporte","Alimentação","Moradia","Saúde","Lazer","Outros"],pays=["Pix","Débito","Crédito","Dinheiro"];
+  const cats=CL(),pays=["Pix","Débito","Crédito","Dinheiro"];
   const e={id:uid(),name:String(r.nome||"Gasto").slice(0,60),v:Math.round(Number(r.valor)*100)/100,cat:cats.includes(r.categoria)?r.categoria:"Outros",pay:pays.includes(r.pagamento)?r.pagamento:"Pix",date:/^\d{4}-\d{2}-\d{2}$/.test(r.data)?r.data:today()};
   S.exp.push(e);save();render();$("qf").value="";
   o.innerHTML='<div class="ok">Anotado: '+esc(e.name)+' · '+brl(e.v)+' · '+e.cat+' · '+e.pay+'. Para corrigir, use Editar na aba Gastos.</div>'}catch(e){o.innerHTML=aiErr(e)}};
